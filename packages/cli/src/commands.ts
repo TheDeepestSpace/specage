@@ -424,7 +424,7 @@ export function addedOutbox(range: string, cwd: string): string[] {
 }
 
 function loadQuestions(rev: string | undefined, cwd: string) {
-  let raw: string | null = null;
+  let raw: string;
   try {
     raw = rev
       ? git(['show', `${rev}:questions.yaml`], cwd)
