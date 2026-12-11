@@ -501,7 +501,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     const want = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
     if (!safeEqual(c.req.header('x-hub-signature-256') ?? '', want))
       return c.json({ error: 'bad signature' }, 401);
-    let ref = '';
+    let ref: string;
     try {
       ref = String(JSON.parse(body).ref ?? '');
     } catch {

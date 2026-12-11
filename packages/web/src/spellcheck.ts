@@ -24,7 +24,7 @@ export function extractWords(text: string): Word[] {
   const inSkip = (a: number, b: number) => skipped.some(([s, e]) => a < e && b > s);
   const out: Word[] = [];
   for (const m of text.matchAll(WORD)) {
-    let word = m[0].replace(/’/g, "'").replace(/^'+|'+$/g, '');
+    const word = m[0].replace(/’/g, "'").replace(/^'+|'+$/g, '');
     const from = m.index!;
     const to = from + m[0].length;
     const before = text[from - 1] ?? '';
@@ -35,7 +35,6 @@ export function extractWords(text: string): Word[] {
     if (/[a-z][A-Z]/.test(word)) continue; // camelCase
     if (inSkip(from, to)) continue;
     out.push({ from, to, word });
-    word = '';
   }
   return out;
 }
