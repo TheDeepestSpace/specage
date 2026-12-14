@@ -22,7 +22,7 @@
     "bundle": "esbuild packages/cli/src/bin.ts --bundle --platform=node --format=esm --target=node22 --outfile=packages/cli/bundle/specage.js --banner:js=\"import {createRequire as __cr} from 'node:module'; const require = __cr(import.meta.url);\""
   },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.48.0",
     "@types/node": "^26.6.6",
     "esbuild": "^0.28.2",
