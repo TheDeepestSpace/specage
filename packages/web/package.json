@@ -15,7 +15,7 @@
     "@codemirror/state": "^6.4.0",
     "@codemirror/view": "^6.44.2",
     "@replit/codemirror-vim": "^6.4.0",
-    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/browser": "^14.2.0",
     "@specage/core": "*",
     "dictionary-en": "^4.0.0",
     "nspell": "^2.1.5"
