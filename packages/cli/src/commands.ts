@@ -31,6 +31,7 @@ import {
   type SpecNode,
 } from '@specage/core';
 import { setInvocation, setWorkState } from './callback.js';
+import { syncMerged } from './sync.js';
 import {
   buildDispatch,
   dispatchCommand,
@@ -435,7 +436,31 @@ export function cmdState(a: Args): number {
     }
     throw new CliError(`push failed after 5 tries: ${last}`, 3);
   }
-  throw new CliError('usage: specage state validate <dir> | commit -m <msg>');
+  if (sub === 'sync') {
+    const dir = a._[2];
+    const repo = str(a, 'repo');
+    if (!dir || !repo)
+      throw new CliError('usage: specage state sync <trail dir> --repo <owner/repo>');
+    const synced = syncMerged(dir, (n) => {
+      const pr = JSON.parse(gh(['api', `repos/${repo}/pulls/${n}`]));
+      if (!pr.merged) return { merged: false, messages: [] };
+      const commits = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/commits`]));
+      return {
+        merged: true,
+        mergeSha: pr.merge_commit_sha ?? undefined,
+        messages: [...commits.map((c: any) => c.commit.message as string), pr.body ?? ''],
+      };
+    });
+    out(
+      synced.length
+        ? `synced merged PRs: ${synced.map((n) => `#${n}`).join(' ')}`
+        : 'nothing to sync',
+    );
+    return 0;
+  }
+  throw new CliError(
+    'usage: specage state validate <dir> | commit -m <msg> | sync <dir> --repo <o/r>',
+  );
 }
 
 function sleepSync(ms: number) {
