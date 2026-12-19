@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { useBackend, THREADS } from './mocks.js';
+import { flatten, parse } from '@specage/core';
 
 async function openEditor(
   page: Page,
@@ -415,4 +416,60 @@ test('editor: qqq re-wraps a long statement (vim normal mode)', async ({ page },
     'until the magazine is empty @shoot.burst;',
   );
   await shot('3-after');
+});
+
+test('code panel: statements in each state (implemented, in progress, planned, untracked)', async ({
+  page,
+}, info) => {
+  const spec = `
+  States @st {
+    Implemented statement @st.done;
+    In progress statement (agent running) @st.wip;
+    Planned statement @st.plan;
+    Untracked statement @st.none;
+  };
+`;
+  const h = (id: string) => flatten(parse(spec)).find((n) => n.id === id)!.hash;
+  const node = (id: string, status: string) => ({ spec_hash: h(id), status, evidence: [] });
+  await useBackend(page, {
+    spec,
+    activePrs: [7],
+    trail: {
+      'trace.yaml': {
+        retired_ids: [],
+        consumed_lineage: [],
+        nodes: {
+          'st.done': node('st.done', 'implemented'),
+          'st.wip': node('st.wip', 'in_progress'),
+          'st.plan': node('st.plan', 'planned'),
+        },
+      },
+      'work.yaml': {
+        items: [
+          {
+            id: 'w-wip',
+            issue: 1,
+            pr: 7,
+            state: 'in_progress',
+            relations: [],
+            claims: { 'st.wip': { hash: h('st.wip'), status: 'pending' } },
+          },
+        ],
+      },
+      'invocations.yaml': { items: [] },
+    },
+  });
+  // own repo: the server caches active PRs for 30s per repo
+  await page.goto('/r/acme/other');
+  await expect(page.locator('.cm-content')).toContainText('Untracked statement');
+  for (const st of ['implemented', 'in_progress', 'planned', 'unknown'])
+    await expect(page.locator(`.dot[data-status="${st}"]:visible`)).not.toHaveCount(0);
+  await expect(page.locator('.dot.pulse')).toHaveCount(2); // the leaf and its parent block
+  const shot = page.locator('.cm-editor');
+  await expect(shot).toHaveScreenshot('code-panel-states.png');
+  if (info.project.name === 'desktop' && process.env.UPDATE_DOCS)
+    await shot.screenshot({
+      path: 'docs/screenshots/code-panel-states.png',
+      animations: 'disabled',
+    });
 });

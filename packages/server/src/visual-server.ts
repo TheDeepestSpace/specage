@@ -35,6 +35,8 @@ export interface Scenario {
   initRepos?: { repo: string; private: boolean }[];
   /** project-repo files, keyed `repo:sha:path` */
   repoFiles?: Record<string, string>;
+  /** PRs with a live agent run (makes in-progress dots pulse); default none */
+  activePrs?: number[];
 }
 
 const sha = (n: number) => String.fromCharCode(97 + (n % 6)).repeat(40); // aaaa…, bbbb…, cccc…
@@ -113,7 +115,7 @@ class VisualGitHub implements GitHub {
     };
   }
   async getActivePrs() {
-    return [];
+    return this.s.activePrs ?? [];
   }
   async ensureLabels() {}
   async createOrphanBranch(): Promise<string> {

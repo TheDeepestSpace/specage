@@ -8,7 +8,18 @@ jobs:
     timeout-minutes: 15
     container: mcr.microsoft.com/playwright:v1.64.1-noble
     steps:
+      # App token (not GITHUB_TOKEN): pushes made with it trigger `pull_request` CI,
+      # and as an App actor they are not held at action_required for approval.
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.SPECAGE_APP_ID }}
+          private-key: ${{ secrets.SPECAGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app.outputs.token }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: 22, cache: npm}
       - run: apt-get update && apt-get install -y --no-install-recommends build-essential python3 # better-sqlite3 falls back to node-gyp when no prebuilt binary
@@ -19,7 +30,7 @@ jobs:
       - name: Commit snapshots
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "the-intern-bot[bot]"
+          git config user.email "308992161+the-intern-bot[bot]@users.noreply.github.com"
           git add packages/web/visual/__screenshots__
           git diff --cached --quiet || { git commit -m "test: update visual snapshots"; git push; }

@@ -1,0 +1,49 @@
+name: sync-merged
+# When a specage/* PR is merged, record it in the trail (claims done, work merged, trace implemented).
+# Deterministic: no agent involved. Also runnable by hand to catch up (merge-sweep calls the same command).
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      repo: {description: 'project code repo (owner/repo); defaults to this repo', required: false}
+      project: {description: 'specage project name (trail branch specages/<project>/trail)', required: true}
+permissions:
+  contents: read
+concurrency:
+  group: sync-merged
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'specage/')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: ${{ inputs.repo || github.repository }}
+      PROJECT: ${{ inputs.project || vars.SPECAGE_PROJECT }}
+      DATA_REPO: ${{ vars.SPECAGE_DATA_REPO || 'TheDeepestSpace/specage-data' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci --ignore-scripts
+      - run: npx tsc -b packages/core packages/cli
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.SPECAGE_APP_ID }}
+          private-key: ${{ secrets.SPECAGE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - name: Sync the trail
+        env: {GH_TOKEN: '${{ steps.app.outputs.token }}'}
+        run: |
+          set -euo pipefail
+          [[ "$PROJECT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad or missing project"; exit 1; }
+          [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "bad repo"; exit 1; }
+          git clone --quiet --branch "specages/$PROJECT/trail" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${DATA_REPO}.git" "$RUNNER_TEMP/trail"
+          node packages/cli/dist/bin.js state sync "$RUNNER_TEMP/trail" --repo "$REPO"
+          cd "$RUNNER_TEMP/trail"
+          SLUG="${{ steps.app.outputs.app-slug }}"; BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"; git config user.email "${BOT_ID}+${SLUG}[bot]@users.noreply.github.com"
+          node "$GITHUB_WORKSPACE/packages/cli/dist/bin.js" state commit -m "sync: merged PRs" --dir .
