@@ -256,6 +256,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
       const s = document.createElement('span');
       s.className = `trace-badge ${this.kind}`;
       s.dataset.kind = this.kind;
+      s.dataset.stmt = this.id;
       s.title = this.kind === 'imp' ? 'implementation trace' : 'proof trace';
       s.textContent = this.kind;
       // keep the editor selection / vim mode untouched
@@ -275,12 +276,45 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   const traceBadges = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
-      constructor(v: EditorView) {
+      hovered: string | null = null;
+      constructor(readonly v: EditorView) {
         this.decorations = this.build(v);
+        // badges are hidden unless the pointer or cursor is on any line of their statement
+        v.dom.addEventListener('mousemove', this.onMove);
+        v.dom.addEventListener('mouseleave', this.onLeave);
+        this.schedule();
+      }
+      destroy() {
+        this.v.dom.removeEventListener('mousemove', this.onMove);
+        this.v.dom.removeEventListener('mouseleave', this.onLeave);
+      }
+      stmtAt(ln: number): string | null {
+        return statementLines(this.v.state.field(analysisField)).get(ln)?.id ?? null;
+      }
+      onMove = (e: MouseEvent) => {
+        // moving onto the badge itself keeps the statement active
+        if ((e.target as HTMLElement).closest?.('.trace-badge')) return;
+        const pos = this.v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+        this.hovered = this.stmtAt(this.v.state.doc.lineAt(pos).number);
+        this.refresh();
+      };
+      onLeave = () => {
+        this.hovered = null;
+        this.refresh();
+      };
+      refresh() {
+        const sel = this.v.state;
+        const cur = this.stmtAt(sel.doc.lineAt(sel.selection.main.head).number);
+        for (const el of this.v.dom.querySelectorAll<HTMLElement>('.trace-badge'))
+          el.classList.toggle('on', el.dataset.stmt === this.hovered || el.dataset.stmt === cur);
+      }
+      schedule() {
+        this.v.requestMeasure({ read: () => null, write: () => this.refresh() });
       }
       update(u: ViewUpdate) {
         if (u.docChanged || u.transactions.some((t) => t.effects.some((e) => e.is(setState))))
           this.decorations = this.build(u.view);
+        this.schedule();
       }
       build(v: EditorView): DecorationSet {
         const doc = v.state.doc;
