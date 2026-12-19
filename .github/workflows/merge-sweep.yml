@@ -82,3 +82,24 @@ jobs:
             echo "**Skipped (${#skipped[@]}):**"
             for s in "${skipped[@]}"; do echo "- $s"; done
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Catch up the trail for anything merged (by this sweep or by hand) since the last sync.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: {node-version: 22, cache: npm}
+      - run: npm ci --ignore-scripts && npx tsc -b packages/core packages/cli
+      - name: Sync merged PRs into the trail
+        if: ${{ always() && vars.SPECAGE_PROJECT != '' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REPO: ${{ inputs.repo || github.repository }}
+          PROJECT: ${{ vars.SPECAGE_PROJECT }}
+          DATA_REPO: ${{ vars.SPECAGE_DATA_REPO || 'TheDeepestSpace/specage-data' }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --branch "specages/$PROJECT/trail" \
+            "https://x-access-token:${GH_TOKEN}@github.com/${DATA_REPO}.git" "$RUNNER_TEMP/trail"
+          node packages/cli/dist/bin.js state sync "$RUNNER_TEMP/trail" --repo "$REPO"
+          cd "$RUNNER_TEMP/trail"
+          SLUG="${{ steps.app.outputs.app-slug }}"; BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"; git config user.email "${BOT_ID}+${SLUG}[bot]@users.noreply.github.com"
+          node "$GITHUB_WORKSPACE/packages/cli/dist/bin.js" state commit -m "sync: merged PRs" --dir .
