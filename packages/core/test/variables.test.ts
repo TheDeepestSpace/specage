@@ -57,4 +57,35 @@ describe('variables', () => {
     expect(n.varRefs).toBeUndefined();
     expect(n.refs).toEqual(['foo']);
   });
+
+  it('spaces allowed between name and =', () => {
+    for (const src of ['@a =x;', '@a = x;', '@a\t=x;']) {
+      const s = parse(src);
+      expect(s.diagnostics).toEqual([]);
+      expect(s.roots[0].variable).toBe('a');
+      expect(s.roots[0].text).toBe('x');
+    }
+  });
+
+  it('dotted names declare and resolve', () => {
+    const s = parse('@a.b=val; use $a.b here;');
+    expect(s.roots[0].variable).toBe('a.b');
+    const u = byText('@a.b=val; use $a.b here;', 'use');
+    expect(u.varRefs).toEqual(['a.b']);
+    expect(u.refs).toEqual([]);
+    expect(s.diagnostics).toEqual([]);
+  });
+
+  it('trailing period is not part of the name', () => {
+    const n = byText('@a.b=v; see $a.b. And $a.b.;', 'see');
+    expect(n.varRefs).toEqual(['a.b']);
+    const m = byText('@a=v; see $a.;', 'see');
+    expect(m.varRefs).toEqual(['a']);
+  });
+
+  it('dotted name scoped to its block', () => {
+    const s = 'blk { @x.y=1; in $x.y; }; out $x.y;';
+    expect(byText(s, 'in').varRefs).toEqual(['x.y']);
+    expect(byText(s, 'out').varRefs).toBeUndefined();
+  });
 });
