@@ -15,6 +15,7 @@ const pub = readFileSync(`${dir}/k.pub`, 'utf8').trim();
 // (Config is re-evaluated in workers; only render in the main process.)
 if (!process.env.TEST_WORKER_INDEX) {
   rmSync(`${dir}/site`, { recursive: true, force: true });
+  rmSync(`${dir}/sandbox`, { recursive: true, force: true });
   execFileSync(
     'node',
     [
@@ -57,6 +58,7 @@ export default defineConfig({
         PORT: '8788',
         PUBLIC_URL: 'http://localhost:8788',
         OWNER_PUBKEY: pub,
+        SANDBOX_DIR: `${dir}/sandbox`,
         WEB_DIST: `${root}/packages/web/dist`,
       },
     },
