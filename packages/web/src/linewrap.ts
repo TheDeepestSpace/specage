@@ -31,9 +31,10 @@ const indentOf = (line: string) => /^\s*/.exec(line)![0];
 /**
  * Wrap one logical line (a statement/directive or a `#` comment) to `max` columns. Statements
  * break at a space and end with ` \`; continuations are indented two more spaces. Comments wrap
- * with a `#` prefix instead. Lines that fit, and single over-long tokens, are left as is.
+ * with a `#` prefix instead. `contIndent` overrides the continuation indent (used when `line` is
+ * itself a continuation, so repeated wraps don't keep growing the indent). Lines that fit, and single over-long tokens, are left as is.
  */
-export function wrapLine(line: string, max = WRAP_COLUMN): string[] {
+export function wrapLine(line: string, max = WRAP_COLUMN, contIndent?: string): string[] {
   if (line.length <= max) return [line];
   const comment = isComment(line);
   const base = indentOf(line);
@@ -66,7 +67,9 @@ export function wrapLine(line: string, max = WRAP_COLUMN): string[] {
     const tail = rest.slice(at).replace(/^\s+/, '');
     if (!tail) break;
     out.push(comment ? head : `${head} \\`);
-    rest = (comment ? `${base}# ` : `${base}  `) + (comment ? tail.replace(/^#\s*/, '') : tail);
+    rest =
+      (comment ? `${base}# ` : (contIndent ?? `${base}  `)) +
+      (comment ? tail.replace(/^#\s*/, '') : tail);
     first = false;
   }
   out.push(rest);
@@ -110,7 +113,8 @@ export const vimAutoWrap = EditorView.inputHandler.of((view, from, to, text) => 
   if (from !== to || from !== line.to) return false;
   const full = line.text + text;
   if (full.length <= WRAP_COLUMN) return false;
-  const lines = wrapLine(full);
+  const isCont = line.number > 1 && / \\$/.test(view.state.doc.line(line.number - 1).text);
+  const lines = wrapLine(full, WRAP_COLUMN, isCont ? indentOf(line.text) : undefined);
   if (lines.length < 2) return false;
   const insert = lines.join('\n');
   view.dispatch({

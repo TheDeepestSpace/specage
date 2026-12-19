@@ -1,7 +1,30 @@
 import { EditorState } from '@codemirror/state';
-import { describe, expect, it } from 'vitest';
-import { WRAP_COLUMN, rewrap, wrapLine } from '../src/linewrap.js';
+import { EditorView } from '@codemirror/view';
+import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { WRAP_COLUMN, rewrap, rewrapCurrent, vimAutoWrap, wrapLine } from '../src/linewrap.js';
 import { vimExt } from '../src/vimext.js';
+
+const insertMode = { value: true };
+vi.mock('@replit/codemirror-vim', async (orig) => ({
+  ...(await orig<object>()),
+  getCM: () => ({ state: { vim: { insertMode: insertMode.value } } }),
+}));
+
+/** Minimal view stand-in: real state, dispatch applies the transaction spec. */
+function fakeView(doc: string, head = doc.length) {
+  const view = {
+    state: EditorState.create({ doc, selection: { anchor: head }, extensions: vimAutoWrap }),
+    dispatch(spec: Parameters<EditorState['update']>[0]) {
+      view.state = view.state.update(spec).state;
+    },
+  };
+  return view;
+}
+const type = (view: ReturnType<typeof fakeView>, text: string, at = view.state.doc.length) => {
+  const h = view.state.facet(EditorView.inputHandler)[0]!;
+  return h(view as unknown as EditorView, at, at, text, () => ({}) as never);
+};
 
 const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ');
 
@@ -56,6 +79,68 @@ describe('rewrap', () => {
   });
   it('returns null when already wrapped', () => {
     expect(rewrap(EditorState.create({ doc: 'short' }), 1)).toBeNull();
+  });
+});
+
+describe('vimAutoWrap', () => {
+  it('is an input handler', () => {
+    expect(
+      EditorState.create({ extensions: vimAutoWrap }).facet(EditorView.inputHandler),
+    ).toHaveLength(1);
+  });
+  it('wraps when typing past the column in insert mode', () => {
+    const v2 = fakeView(`${'a '.repeat(49)}aa`);
+    expect(v2.state.doc.length).toBe(WRAP_COLUMN);
+    expect(type(v2, 'b')).toBe(true);
+    const lines = v2.state.doc.toString().split('\n');
+    expect(lines.length).toBe(2);
+    expect(lines[0]!.endsWith(' \\')).toBe(true);
+    expect(lines.every((l) => l.length <= WRAP_COLUMN)).toBe(true);
+    expect(v2.state.selection.main.head).toBe(v2.state.doc.length);
+    expect(lines[1]!.endsWith('b')).toBe(true);
+  });
+  it('ignores input within the column, mid-line, and outside insert mode', () => {
+    expect(type(fakeView('short'), 'x')).toBe(false);
+    const long = `${'a '.repeat(49)}aa`;
+    expect(type(fakeView(long), 'bc')).toBe(false);
+    expect(type(fakeView(long), 'b', 5)).toBe(false);
+    insertMode.value = false;
+    try {
+      expect(type(fakeView(long), 'b')).toBe(false);
+    } finally {
+      insertMode.value = true;
+    }
+  });
+  it('does not grow the continuation indent on repeated wraps', () => {
+    const first = `${'a '.repeat(49)}aa`;
+    const v = fakeView(`${first} \\\n  ${'b '.repeat(48)}bb`);
+    expect(v.state.doc.line(2).length).toBe(WRAP_COLUMN);
+    expect(type(v, 'c')).toBe(true);
+    const lines = v.state.doc.toString().split('\n');
+    expect(lines.length).toBe(3);
+    expect(lines[2]!.startsWith('  ')).toBe(true);
+    expect(lines[2]!.startsWith('   ')).toBe(false);
+  });
+});
+
+describe('rewrapCurrent', () => {
+  it('re-wraps the statement under the cursor', () => {
+    const v = fakeView(['a \\', `  ${words(30)}`, 'other;'].join('\n'), 1);
+    expect(rewrapCurrent(v as unknown as EditorView)).toBe(true);
+    const lines = v.state.doc.toString().split('\n');
+    expect(lines.at(-1)).toBe('other;');
+    expect(lines.slice(0, -1).every((l) => l.length <= WRAP_COLUMN)).toBe(true);
+  });
+  it('returns false when nothing changes', () => {
+    expect(rewrapCurrent(fakeView('short') as unknown as EditorView)).toBe(false);
+  });
+});
+
+describe('qqq mapping', () => {
+  it('maps qqq to :rewrap in normal mode', () => {
+    const src = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');
+    expect(src).toContain("Vim.defineEx('rewrap', 'rewrap'");
+    expect(src).toContain("Vim.map('qqq', ':rewrap<CR>', 'normal')");
   });
 });
 
