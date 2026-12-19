@@ -15,6 +15,7 @@ export type {
   Evidence,
   Thread,
   Comment,
+  ExampleArtifact,
   ThreadEvent,
 } from './schemas.js';
 export {

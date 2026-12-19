@@ -635,3 +635,25 @@ describe('invocations state', () => {
     expect(bad.issues.length).toBe(1);
   });
 });
+
+describe('!example', () => {
+  it('parses as a known marker without colon, no lint error', async () => {
+    const { parse, lint, parseExamples } = await import('../src/index.js');
+    const spec = parse('@a { !example a screenshot of the login page; plain; };');
+    const n = spec.roots[0].children[0];
+    expect(n.marker).toEqual({ name: 'example' });
+    expect(lint(spec).filter((d) => d.level === 'error')).toEqual([]);
+    expect(parse('!example: x;').roots[0].marker?.unknown).toBe(true);
+    expect(parseExamples(undefined).examples).toEqual([]);
+  });
+  it('validates the artifact index, dropping bad entries', async () => {
+    const { parseExamples } = await import('../src/index.js');
+    const r = parseExamples(`examples:
+  - {id: s-a, hash: "123456789012", path: a.txt, commit: abcdef1, kind: text, url: "https://github.com/o/r/blob/abcdef1/a.txt", text: hi}
+  - {id: s-b, hash: "123456789012", path: b.png, commit: abcdef1, kind: video, url: "https://x"}
+  - {id: s-c, hash: "123456789012", path: c.png, commit: abcdef1, kind: image, url: "javascript:alert(1)"}
+`);
+    expect(r.examples.map((e) => e.id)).toEqual(['s-a']);
+    expect(r.issues).toHaveLength(2);
+  });
+});

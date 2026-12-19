@@ -21,6 +21,8 @@ import {
   lint,
   loadState,
   parseComments,
+  parseExamples,
+  ExampleArtifactSchema,
   loadComments,
   pendingThreads,
   summarize,
@@ -281,6 +283,36 @@ export function cmdThreads(a: Args): number {
         `${t.id} on ${t.node}: ${last.author}: ${last.body}${last.images?.length ? ` [${last.images.length} image(s); use --json]` : ''}`,
       );
     }
+  return 0;
+}
+
+/**
+ * specage example add <trail dir> --id <stmt id> --hash <h> --path <p> --commit <sha> --kind text|image|gif --url <https url> [--text-file <f>]
+ * Upserts the artifact for the `!example` statement in <trail dir>/examples.yaml (one entry per id).
+ */
+export function cmdExample(a: Args): number {
+  const dir = a._[2];
+  if (a._[1] !== 'add' || !dir)
+    throw new CliError(
+      'usage: specage example add <trail dir> --id … --hash … --path … --commit … --kind … --url … [--text-file f]',
+    );
+  const tf = str(a, 'text-file');
+  const r = ExampleArtifactSchema.safeParse({
+    id: str(a, 'id'),
+    hash: str(a, 'hash'),
+    path: str(a, 'path'),
+    commit: str(a, 'commit'),
+    kind: str(a, 'kind'),
+    url: str(a, 'url'),
+    ...(tf ? { text: readFileSync(tf, 'utf8') } : {}),
+  });
+  if (!r.success)
+    throw new CliError(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+  const file = join(dir, 'examples.yaml');
+  const cur = parseExamples(existsSync(file) ? readFileSync(file, 'utf8') : null).examples;
+  const examples = [...cur.filter((e) => e.id !== r.data.id), r.data];
+  writeFileSync(file, YAML.stringify({ examples }));
+  out(`recorded example for ${r.data.id}`);
   return 0;
 }
 

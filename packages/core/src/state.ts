@@ -3,6 +3,9 @@ import { join } from 'node:path';
 import YAML from 'yaml';
 import {
   CommentsFileSchema,
+  ExamplesFileSchema,
+  ExampleArtifactSchema,
+  type ExampleArtifact,
   QuestionsSchema,
   InvocationsSchema,
   ThreadEventsSchema,
@@ -139,4 +142,33 @@ export function stringifyComments(threads: Thread[]): string {
 export function loadComments(dir: string) {
   const p = join(dir, 'comments.yaml');
   return parseComments(existsSync(p) ? readFileSync(p, 'utf8') : null);
+}
+
+/** Parse `examples.yaml`; invalid entries are dropped and reported. */
+export function parseExamples(text: string | null | undefined): {
+  examples: ExampleArtifact[];
+  issues: string[];
+} {
+  if (!text) return { examples: [], issues: [] };
+  let raw: any;
+  try {
+    raw = parseYaml(text);
+  } catch (e) {
+    return { examples: [], issues: [`examples.yaml: ${(e as Error).message}`] };
+  }
+  if (!Array.isArray(raw?.examples)) {
+    const ok = ExamplesFileSchema.safeParse(raw ?? {}).success;
+    return { examples: [], issues: ok ? [] : ['examples.yaml: examples must be a list'] };
+  }
+  const examples: ExampleArtifact[] = [];
+  const issues: string[] = [];
+  raw.examples.forEach((e: unknown, i: number) => {
+    const r = ExampleArtifactSchema.safeParse(e);
+    if (r.success) examples.push(r.data);
+    else
+      issues.push(
+        `examples.yaml examples.${i}: ${r.error.issues.map((x) => `${x.path.join('.')}: ${x.message}`).join('; ')} (entry ignored)`,
+      );
+  });
+  return { examples, issues };
 }
