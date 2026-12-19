@@ -15,6 +15,8 @@ export interface PlannerOpts {
   backend?: string;
   model?: string;
   effort?: string;
+  /** check-in id echoed into the context so callback.yml can check the run out */
+  invocation?: string;
 }
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -52,6 +54,7 @@ export function buildPlannerDispatch(o: PlannerOpts): Record<string, unknown> {
       after: o.after,
       attempt: 1,
       max_attempts: 1,
+      ...(o.invocation ? { invocation: o.invocation, invocation_kind: 'planner' } : {}),
     },
     attempt: 1,
     max_attempts: 1,

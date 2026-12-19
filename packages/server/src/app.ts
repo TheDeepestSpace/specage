@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { Hono, type Context, type Next } from 'hono';
@@ -25,6 +25,8 @@ import {
   CommentError,
   flatten,
   buildPlannerDispatch,
+  changedNodeIds,
+  upsertInvocation,
   parseYaml,
   QuestionsSchema,
   answerQuestion,
@@ -715,6 +717,36 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
   // Planner session for a saved spec commit: one dispatch_agent per successful save (a commit that lost
   // the race or failed lint never gets here). Failure is reported, not fatal: the spec is already committed
   // and the cursor stays put, so the next save's range (cursor..head) covers it.
+  const checkInPlanner = async (
+    path: string,
+    project: string,
+    id: string,
+    before: string | null,
+    after: string,
+  ) => {
+    let nodes: string[] = [];
+    try {
+      const old = before ? await github.getFile(path, before) : null;
+      const cur = await github.getFile(path, after);
+      nodes = changedNodeIds(parse(old ?? ''), parse(cur ?? ''));
+    } catch {
+      /* nodes are advisory; the card still shows */
+    }
+    for (let i = 0; i < 3; i++) {
+      try {
+        const text = await github.getFile('invocations.yaml', trailBranch(project));
+        await github.commitTrail(project, {
+          path: 'invocations.yaml',
+          content: upsertInvocation(text, { id, kind: 'planner', status: 'queued', nodes }),
+          message: `invocation: ${id} queued`,
+        });
+        return;
+      } catch (e) {
+        if (!(e instanceof Conflict)) throw e;
+      }
+    }
+  };
+
   const firePlanner = async (
     cfg: ReturnType<typeof ConfigSchema.parse>,
     owner: string,
@@ -722,17 +754,22 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     after: string,
   ): Promise<'dispatched' | 'failed'> => {
     try {
+      const invocation = `inv-${randomUUID().slice(0, 8)}`;
+      const before = await github.getCursor(project);
       const dispatch = buildPlannerDispatch({
         repo: cfg.repo ?? `${owner}/${project}`,
         data_repo: cfg.data_repo ?? env.dataRepo,
         specage_repo: env.specageRepo,
         prompt_ref: 'main',
         project,
-        before: await github.getCursor(project),
+        before,
         after,
         backend: cfg.intern.backend,
+        invocation,
       });
       await github.dispatchAgent(cfg.intern.repo, cfg.intern.workflow, dispatch);
+      // check-in: queued until callback.yml checks it out; attached to the nodes the pushed range changed
+      await checkInPlanner(cfg.spec_file, project, invocation, before, after);
       db.audit('planner', `${owner}/${project}`, 'ok');
       return 'dispatched';
     } catch (e) {

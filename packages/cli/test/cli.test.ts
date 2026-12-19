@@ -747,3 +747,25 @@ describe('example add', () => {
     expect(run(args('image', 'javascript:alert(1)')).code).not.toBe(0);
   });
 });
+
+describe('invocation kinds in dispatch context', () => {
+  it('maps every kind to its invocation kind', async () => {
+    const { buildDispatch, invocationKind } = await import('../src/dispatch.js');
+    expect(invocationKind('review')).toBe('reviewer');
+    expect(invocationKind('implement')).toBe('worker');
+    for (const kind of ['ci_fixer', 'conflict_resolver'] as const) {
+      const d: any = buildDispatch({
+        kind,
+        repo: 'o/r',
+        data_repo: 'o/d',
+        specage_repo: 'o/s',
+        prompt_ref: 'main',
+        project: 'p',
+        spec_ids: ['a@000000000000'],
+        pr: 3,
+        invocation: 'inv-1',
+      });
+      expect(d.context).toMatchObject({ invocation: 'inv-1', invocation_kind: kind });
+    }
+  });
+});

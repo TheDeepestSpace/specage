@@ -613,7 +613,8 @@ export function cmdCallback(a: Args): number {
     const invocation = `inv-${randomUUID().slice(0, 8)}`;
     const dispatch = buildDispatch({
       invocation,
-      kind: prNum ? 'amend' : ctx.kind,
+      kind:
+        prNum && ctx.kind !== 'ci_fixer' && ctx.kind !== 'conflict_resolver' ? 'amend' : ctx.kind,
       repo: ctx.repo,
       data_repo: data,
       specage_repo: specage,
@@ -637,7 +638,11 @@ export function cmdCallback(a: Args): number {
         setInvocation(stateDir, {
           id: invocation,
           status: 'queued',
-          kind: invocationKind(prNum ? 'amend' : ctx.kind),
+          kind: invocationKind(
+            prNum && ctx.kind !== 'ci_fixer' && ctx.kind !== 'conflict_resolver'
+              ? 'amend'
+              : ctx.kind,
+          ),
           nodes: ctx.spec_ids.map((s) => s.split('@')[0]),
         });
     }
