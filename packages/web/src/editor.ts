@@ -41,7 +41,14 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import { Vim, getCM } from '@replit/codemirror-vim';
-import { diff as coreDiff, lint, parse, type State, type Thread } from '@specage/core/browser';
+import {
+  diff as coreDiff,
+  lint,
+  parse,
+  type ExampleArtifact,
+  type State,
+  type Thread,
+} from '@specage/core/browser';
 import { api, ApiError, loadMe } from './api.js';
 import {
   analyse,
@@ -65,6 +72,7 @@ import { renderPane } from './tracepane.js';
 import { badges } from './traces.js';
 import { openImpModal, openPrfModal } from './tracemodal.js';
 import { openCount } from './threads.js';
+import { exampleDropdown } from './examples.js';
 import { aggregateText } from './viewer.js';
 
 const VIM_KEY = 'editor-vim';
@@ -90,12 +98,14 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   let state: State = emptyState();
   let active = new Set<string>();
   let threads: Thread[] = [];
+  let examples: ExampleArtifact[] = [];
   let warnings: string[] = [];
   try {
     [spec, state] = await Promise.all([
       api('GET', `/api/r/${repo}/spec`),
       api('GET', `/api/r/${repo}/state`).then((s: any) => {
         threads = s.threads ?? [];
+        examples = s.examples ?? [];
         warnings = s.warnings ?? [];
         active = new Set<string>(s.active_nodes ?? []);
         return {
@@ -119,6 +129,8 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         .then((s: any) => {
           state = { ...state, work: s.work, invocations: s.invocations ?? [], trace: s.trace };
           active = new Set<string>(s.active_nodes ?? []);
+          examples = s.examples ?? [];
+          view.dispatch({ effects: setState.of(null) });
           paneUpdate();
         })
         .catch(() => {});
@@ -319,6 +331,51 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     { decorations: (p) => p.decorations },
   );
 
+  // closed-by-default dropdown under each `!example` statement, showing its submitted artifact
+  class ExampleWidget extends WidgetType {
+    constructor(
+      readonly art: ExampleArtifact | undefined,
+      readonly hash: string,
+    ) {
+      super();
+    }
+    eq(o: ExampleWidget) {
+      return JSON.stringify(o.art) === JSON.stringify(this.art) && o.hash === this.hash;
+    }
+    toDOM() {
+      return exampleDropdown(this.art, this.hash);
+    }
+    ignoreEvent() {
+      return true;
+    }
+  }
+  const buildExamples = (st: EditorState): DecorationSet => {
+    const doc = st.doc;
+    const an = st.field(analysisField);
+    const last = statementLastLines(an);
+    const out: Range<Decoration>[] = [];
+    for (const [n, ln] of last) {
+      if (n.marker?.name !== 'example' || !n.id || ln > doc.lines) continue;
+      out.push(
+        Decoration.widget({
+          widget: new ExampleWidget(
+            examples.find((e) => e.id === n.id),
+            n.hash,
+          ),
+          block: true,
+          side: 1,
+        }).range(doc.line(ln).to),
+      );
+    }
+    return Decoration.set(out, true);
+  };
+  const exampleField = StateField.define<DecorationSet>({
+    create: buildExamples,
+    update: (deco, tr) =>
+      tr.docChanged || tr.effects.some((e) => e.is(setState)) ? buildExamples(tr.state) : deco,
+    provide: (f) => EditorView.decorations.from(f),
+  });
+
   const foldBySpec = foldService.of((st, from, to) => {
     const a = st.field(analysisField);
     const b = a.blocks.find((r) => r.open >= from && r.open <= to);
@@ -473,6 +530,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     { label: '!constraint:', detail: 'constraint', apply: '!constraint: ' },
     { label: '!impl:', detail: 'implementation note', apply: '!impl: ' },
     { label: '!proof', detail: 'proof (e.g. !proof video:)', apply: '!proof ' },
+    { label: '!example', detail: 'artifact the agent must provide', apply: '!example ' },
     { label: '?', detail: 'open question' },
     { label: '>later:', detail: 'deferred item' },
   ].map((o) => ({ type: 'keyword', ...o }));
@@ -728,6 +786,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         analysisField,
         lineNumbers(),
         lineTint,
+        exampleField,
         traceBadges,
         statusGutter,
         questionGutter,

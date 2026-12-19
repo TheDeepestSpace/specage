@@ -49,6 +49,7 @@ First token of a leaf's text. Blocks carry none in v0.
 | `!constraint:` | Hard rule. Never trade it away |
 | `!impl:` | Pins how something is built |
 | `!invariant:` | Must hold for all inputs |
+| `!example <description>` | (no colon) The implementing agent must submit an artifact (text, image or gif) matching the description, preserved in the project repo; shown as a dropdown under the line. |
 | `!proof <kind>:` | The human must see this artifact before a PR touching the parent subtree merges. Kinds: video, screenshot, demo, snippet, transcript, walkthrough |
 | `?` | Open question or undecided. Don't implement it |
 | `>later:` | Known follow-up. Don't build it until the marker is removed |

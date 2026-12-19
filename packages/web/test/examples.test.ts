@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import type { ExampleArtifact } from '@specage/core/browser';
+import { exampleModel } from '../src/examples.js';
+
+(globalThis as any).location ??= { href: 'https://specage.test/', origin: 'https://specage.test' };
+
+const base = {
+  id: 's-x',
+  hash: 'a'.repeat(12),
+  path: 'docs/ex.txt',
+  commit: 'b'.repeat(40),
+  url: 'https://github.com/o/r/blob/bbbbbbb/docs/ex.txt',
+};
+const art = (kind: ExampleArtifact['kind'], extra = {}): ExampleArtifact =>
+  ({ ...base, kind, ...extra }) as ExampleArtifact;
+
+describe('example dropdown model', () => {
+  it('is closed by default, also with no artifact', () => {
+    expect(exampleModel(undefined, base.hash)).toMatchObject({ open: false, render: 'none' });
+    expect(exampleModel(art('text', { text: 'hi' }), base.hash).open).toBe(false);
+  });
+  it('renders text as a code block with source link', () => {
+    const m = exampleModel(art('text', { text: 'hi' }), base.hash);
+    expect(m).toMatchObject({ render: 'text', text: 'hi', href: base.url, stale: false });
+    expect(m.label).toBe('docs/ex.txt@bbbbbbb');
+  });
+  it('renders image and gif via img src plus link', () => {
+    const png = exampleModel(
+      art('image', { url: 'https://raw.githubusercontent.com/o/r/b/a.png' }),
+      base.hash,
+    );
+    expect(png).toMatchObject({
+      render: 'image',
+      src: 'https://raw.githubusercontent.com/o/r/b/a.png',
+    });
+    const gif = exampleModel(art('gif'), base.hash);
+    expect(gif).toMatchObject({ render: 'gif', src: base.url, href: base.url });
+  });
+  it('flags stale artifacts and refuses non-github hosts', () => {
+    expect(exampleModel(art('text'), 'c'.repeat(12)).stale).toBe(true);
+    expect(
+      exampleModel(art('image', { url: 'https://evil.example/x.png' }), base.hash).src,
+    ).toBeUndefined();
+  });
+});

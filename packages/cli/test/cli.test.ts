@@ -718,3 +718,32 @@ describe('invocation check-in/check-out', () => {
     expect(d.context).toMatchObject({ invocation: 'inv-1', invocation_kind: 'worker' });
   });
 });
+
+describe('example add', () => {
+  it('upserts the artifact index and rejects bad input', () => {
+    const d = mkdtempSync(join(tmpdir(), 'ex-'));
+    const args = (kind: string, url: string) => [
+      'example',
+      'add',
+      d,
+      '--id',
+      's-a',
+      '--hash',
+      'abcdef012345',
+      '--path',
+      'a.txt',
+      '--commit',
+      'abcdef1',
+      '--kind',
+      kind,
+      '--url',
+      url,
+    ];
+    expect(run(args('text', 'https://github.com/o/r/blob/abcdef1/a.txt')).code).toBe(0);
+    expect(run(args('gif', 'https://github.com/o/r/blob/abcdef1/a.gif')).code).toBe(0);
+    const y = readFileSync(join(d, 'examples.yaml'), 'utf8');
+    expect(y.match(/id: s-a/g)).toHaveLength(1);
+    expect(y).toContain('kind: gif');
+    expect(run(args('image', 'javascript:alert(1)')).code).not.toBe(0);
+  });
+});

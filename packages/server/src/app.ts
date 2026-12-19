@@ -18,6 +18,7 @@ import {
   parse,
   parseState,
   parseComments,
+  parseExamples,
   stringifyComments,
   mergeThreads,
   applyOp,
@@ -555,6 +556,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       thread_events: await f('thread-events.yaml'),
     });
     const { threads } = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
+    const ex = parseExamples(await github.getFile('examples.yaml', trailBranch(repo)));
     const working = state.work.items.filter((w) => w.state === 'in_progress');
     const runs = working.length ? await activePrs(`${owner}/${repo}`) : [];
     const active_nodes = [
@@ -567,9 +569,10 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     return c.json({
       ...state,
       active_nodes,
+      examples: ex.examples,
       threads: mergeThreads(threads, state.thread_events),
       report: null,
-      warnings: issues.map((i) => `${i.file} ${i.message}`),
+      warnings: [...issues.map((i) => `${i.file} ${i.message}`), ...ex.issues],
     });
   });
 

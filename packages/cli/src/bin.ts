@@ -8,6 +8,7 @@ import {
   cmdHash,
   cmdLint,
   cmdOutbox,
+  cmdExample,
   cmdPlan,
   cmdThreads,
   cmdParse,
@@ -63,6 +64,8 @@ async function main(): Promise<number> {
       return cmdCursor(a);
     case 'outbox':
       return cmdOutbox(a);
+    case 'example':
+      return cmdExample(a);
     case 'invocation':
       return cmdInvocation(a);
     case 'callback':

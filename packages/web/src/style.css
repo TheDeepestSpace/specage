@@ -868,3 +868,16 @@ dialog.trace-modal {
 .inv-failure {
   border-left-color: #cf222e;
 }
+
+details.example {
+  margin: 2px 0 6px 3.5rem;
+  font-size: 0.85em;
+}
+details.example img {
+  max-width: 100%;
+  display: block;
+}
+details.example pre {
+  overflow: auto;
+  margin: 4px 0;
+}
