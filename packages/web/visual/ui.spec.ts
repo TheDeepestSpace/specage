@@ -341,6 +341,24 @@ test('editor: imp/prf badges and modals', async ({ page }) => {
   await expect(prf).toHaveText('prf');
   await expect(page.locator('.trace-badge')).toHaveCount(2); // only nodes with evidence
 
+  // hidden until the pointer or cursor is on the statement
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+  await expect(prf).toBeHidden();
+  await line.hover();
+  await expect(imp).toBeVisible();
+  await expect(prf).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+  await line.click({ position: { x: 5, y: 5 } }); // cursor on the line
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeVisible();
+  await expect(prf).toBeVisible();
+  await page.locator('.cm-line').first().click();
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+
+  await line.hover();
   await imp.click();
   const dlg = page.locator('dialog.trace-modal');
   await expect(dlg.locator('.trace-tab')).toHaveText(['src/gun.ts', 'src/missing.ts']);
@@ -352,6 +370,7 @@ test('editor: imp/prf badges and modals', async ({ page }) => {
   await dlg.locator('.trace-close').click();
   await expect(dlg).toHaveCount(0);
 
+  await line.hover();
   await prf.click();
   await expect(dlg.locator('.trace-proofs li')).toHaveCount(2);
   // proof images load asynchronously; wait for them to actually decode

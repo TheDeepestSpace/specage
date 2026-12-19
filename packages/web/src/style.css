@@ -816,6 +816,10 @@ body .cm-tooltip.cm-tooltip-autocomplete {
   vertical-align: middle;
   cursor: pointer;
   user-select: none;
+  visibility: hidden; /* no layout shift when shown */
+}
+.trace-badge.on {
+  visibility: visible;
 }
 .trace-badge.imp {
   color: var(--c-in_progress);

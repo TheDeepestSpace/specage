@@ -182,7 +182,7 @@ test('editor: in-editor spellcheck underlines misspellings on load, not ids/refs
   await expect(content).toContainText('Limit magazine');
   await expect(content).toHaveAttribute('spellcheck', 'false'); // native check is off; ours is `.cm-spell-error`
   await expect(content.locator('.cm-spec-id').first()).toBeVisible();
-  const before = await content.innerText();
+  const before = await content.textContent(); // textContent: trace badges are visibility-hidden off-cursor, innerText would skip them
   await page.locator('.cm-line', { hasText: 'Limit magazine' }).click();
   await page.keyboard.press('End');
   await page.keyboard.type(' mispelled');
@@ -193,7 +193,7 @@ test('editor: in-editor spellcheck underlines misspellings on load, not ids/refs
     .poll(async () => (await content.locator('.cm-spell-error').allInnerTexts()).join(''))
     .toBe('mispelled');
   await page.keyboard.press('Control+z');
-  expect(await content.innerText()).toBe(before);
+  expect(await content.textContent()).toBe(before);
 });
 
 test('GRAMMAR.md tab is rendered, read-only, and keeps spec edits', async () => {
