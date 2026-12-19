@@ -657,3 +657,26 @@ describe('!example', () => {
     expect(r.issues).toHaveLength(2);
   });
 });
+
+describe('invocation helpers', () => {
+  it('upserts per kind and checks out; planner nodes come from the diff', async () => {
+    const { upsertInvocation, changedNodeIds, parse } = await import('../src/index.js');
+    const YAML = (await import('yaml')).default;
+    let t: string | null = null;
+    for (const kind of ['planner', 'worker', 'reviewer', 'ci_fixer', 'conflict_resolver']) {
+      t = upsertInvocation(t, { id: `i-${kind}`, kind, status: 'queued', nodes: ['a'] });
+      t = upsertInvocation(t, { id: `i-${kind}`, status: 'failure' });
+    }
+    const items = YAML.parse(t!).items;
+    expect(items.map((i: any) => i.kind)).toEqual([
+      'planner',
+      'worker',
+      'reviewer',
+      'ci_fixer',
+      'conflict_resolver',
+    ]);
+    expect(items.every((i: any) => i.status === 'failure' && i.finished)).toBe(true);
+    const ids = changedNodeIds(parse('a @a;\n'), parse('a @a;\nb @b;\n'));
+    expect(ids).toEqual(['b']);
+  });
+});

@@ -5,6 +5,7 @@ import { RealGitHub, ALLOWED } from '../src/github.js';
 import { seal, unseal } from '../src/seal.js';
 import { challengeText, verifySshsig, signupNamespace, SshsigError } from '../src/sshsig.js';
 import { loadEnv } from '../src/env.js';
+import { trailBranch } from '../src/github.js';
 import { evaluateSetup } from '../src/setup.js';
 import { FakeGitHub, ORIGIN, SPEC0, SoftAuthenticator, harness, sshKey } from './helpers.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -834,5 +835,42 @@ describe('auto-merge setup detection', () => {
     expect((await get('path=src/a.ts&commit=main')).status).toBe(400);
     expect((await get(`path=../x&commit=${sha}`)).status).toBe(400);
     expect((await get(`path=src/b.ts&commit=${sha}`)).status).toBe(404);
+  });
+});
+
+describe('planner invocation check-in', () => {
+  it('adds an inv-* id to the context and a queued card on the changed nodes', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    const ctx = (h.github.dispatches[0].dispatch as any).context;
+    expect(ctx.invocation).toMatch(/^inv-/);
+    expect(ctx.invocation_kind).toBe('planner');
+    const y = YAML.parse(h.github.files[`${trailBranch('r')}:invocations.yaml`]);
+    expect(y.items).toHaveLength(1);
+    expect(y.items[0]).toMatchObject({ id: ctx.invocation, kind: 'planner', status: 'queued' });
+    expect(y.items[0].nodes).toContain('n');
+  });
+  it('still dispatches when the check-in fails', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    h.github.commitTrail = async () => {
+      throw new Error('boom');
+    };
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).planner).toBe('dispatched');
+    expect(h.github.dispatches).toHaveLength(1);
   });
 });

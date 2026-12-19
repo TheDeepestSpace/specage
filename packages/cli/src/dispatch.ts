@@ -1,6 +1,6 @@
 // specage side of the-intern's generic `dispatch_agent` (see the-intern README, "dispatch_agent").
 // The caller (specage-app[bot], the workflow actor) fires dispatcher.yml with one JSON input.
-export type DispatchKind = 'implement' | 'amend' | 'review';
+export type DispatchKind = 'implement' | 'amend' | 'review' | 'ci_fixer' | 'conflict_resolver';
 
 export interface DispatchContext {
   project: string;
@@ -14,12 +14,18 @@ export interface DispatchContext {
   max_attempts: number;
   /** check-in id (see `specage invocation`); callback.yml checks it out with the final status */
   invocation?: string;
-  invocation_kind?: 'worker' | 'reviewer';
+  invocation_kind?: 'planner' | 'worker' | 'reviewer' | 'ci_fixer' | 'conflict_resolver';
 }
 
 /** Invocation record kind for a dispatch kind. */
-export const invocationKind = (k: DispatchKind): 'worker' | 'reviewer' =>
-  k === 'review' ? 'reviewer' : 'worker';
+export const invocationKind = (
+  k: DispatchKind | 'planner',
+): NonNullable<DispatchContext['invocation_kind']> =>
+  k === 'review'
+    ? 'reviewer'
+    : k === 'ci_fixer' || k === 'conflict_resolver' || k === 'planner'
+      ? k
+      : 'worker';
 
 export interface DispatchOpts {
   kind: DispatchKind;
@@ -77,7 +83,7 @@ export function buildDispatch(o: DispatchOpts): Record<string, unknown> {
     ...(o.invocation ? { invocation: o.invocation, invocation_kind: invocationKind(o.kind) } : {}),
   };
   const d: Record<string, unknown> = {
-    prompt: `${o.specage_repo}:prompts/${o.kind}.md@${o.prompt_ref}`,
+    prompt: `${o.specage_repo}:prompts/${o.kind === 'ci_fixer' || o.kind === 'conflict_resolver' ? 'amend' : o.kind}.md@${o.prompt_ref}`,
     repo: o.repo,
     // an implement retry fixes the existing PR instead of opening another one
     ...(o.pr ? { pr: o.pr } : {}),
