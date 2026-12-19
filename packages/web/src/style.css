@@ -755,11 +755,46 @@ body .cm-tooltip.cm-tooltip-autocomplete {
 .thumbs:empty {
   display: none;
 }
-.thumb {
+.thumbs .thumb {
+  min-width: 0;
+  min-height: 0;
+  width: auto;
+  height: auto;
   max-width: 96px;
   max-height: 96px;
+  object-fit: contain;
   border: 1px solid var(--border, #ccc);
   border-radius: 4px;
+  cursor: zoom-in;
+}
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.7);
+}
+.viewer-frame {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+.viewer-frame img {
+  display: block;
+  max-width: 90vw;
+  max-height: 90vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.viewer-x {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  line-height: 1;
+  cursor: pointer;
 }
 .thumb-wrap {
   position: relative;
