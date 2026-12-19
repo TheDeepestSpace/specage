@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { useBackend, THREADS } from './mocks.js';
 import { flatten, parse } from '@specage/core';
@@ -373,6 +374,48 @@ test('trace pane: dispatch invocation cards show kind and status', async ({ page
   await expect(cards.first()).toContainText('worker');
   await expect(cards.first()).toContainText('in progress');
   await expect(cards.nth(1)).toContainText('success');
+});
+
+const LONG_SPEC = `  Shooting @shoot {
+    A held trigger fires a burst of up to three shots and the HUD ammo bar drains one pip per shot until the magazine is empty @shoot.burst;
+    The player dies mid-burst if hit @shoot.death;
+  };
+`;
+
+// Also the source of the docs/examples/qqq-rewrap.gif frames: RECORD_QQQ_DIR=<dir> saves one PNG per step
+// (see scripts/record-qqq-gif.mjs).
+test('editor: qqq re-wraps a long statement (vim normal mode)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'desktop only');
+  const dir = process.env.RECORD_QQQ_DIR;
+  if (dir) mkdirSync(dir, { recursive: true });
+  const shot = async (n: string) => {
+    if (dir)
+      await page.screenshot({
+        path: `${dir}/${n}.png`,
+        clip: { x: 0, y: 0, width: 1280, height: 330 },
+      });
+  };
+  await openEditor(page, LONG_SPEC, 'A held trigger');
+  await page.locator('#vim').check();
+  const mode = page.locator('#vim-mode');
+  const line = page.locator('.cm-line', { hasText: 'A held trigger' });
+  await line.click();
+  await expect(mode).toHaveText('NORMAL');
+  const text = () => page.locator('.cm-content').innerText();
+  const before = await text();
+  expect(before.split('\n').some((l) => l.length > 100)).toBe(true);
+  await shot('1-before');
+  await page.keyboard.type('qq');
+  await shot('2-qq');
+  await page.keyboard.type('q');
+  await expect(page.locator('.cm-content')).toContainText('\\');
+  const after = (await text()).split('\n');
+  expect(after.every((l) => l.length <= 100)).toBe(true);
+  expect(after.filter((l) => l.endsWith(' \\')).length).toBeGreaterThan(0);
+  expect(after.join(' ').replace(/ \\\s+/g, ' ')).toContain(
+    'until the magazine is empty @shoot.burst;',
+  );
+  await shot('3-after');
 });
 
 test('code panel: statements in each state (implemented, in progress, planned, untracked)', async ({

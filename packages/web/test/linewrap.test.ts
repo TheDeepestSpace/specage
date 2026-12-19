@@ -137,10 +137,10 @@ describe('rewrapCurrent', () => {
 });
 
 describe('qqq mapping', () => {
-  it('maps qqq to :rewrap in normal mode', () => {
+  it('maps qqq to a rewrap action in normal mode', () => {
     const src = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');
     expect(src).toContain("Vim.defineEx('rewrap', 'rewrap'");
-    expect(src).toContain("Vim.map('qqq', ':rewrap<CR>', 'normal')");
+    expect(src).toContain("Vim.mapCommand('q', 'action', 'rewrapOnThirdQ'");
   });
 });
 
