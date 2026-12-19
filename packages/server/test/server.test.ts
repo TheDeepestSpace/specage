@@ -1,9 +1,11 @@
+import { createHmac } from 'node:crypto';
 import YAML from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { RealGitHub, ALLOWED } from '../src/github.js';
 import { seal, unseal } from '../src/seal.js';
 import { challengeText, verifySshsig, signupNamespace, SshsigError } from '../src/sshsig.js';
 import { loadEnv } from '../src/env.js';
+import { trailBranch } from '../src/github.js';
 import { evaluateSetup } from '../src/setup.js';
 import { FakeGitHub, ORIGIN, SPEC0, SoftAuthenticator, harness, sshKey } from './helpers.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -272,6 +274,71 @@ describe('API', () => {
     expect((await h.req('GET', '/api/r/o/other/spec')).status).toBe(404);
     expect((await h.req('GET', '/api/r/o/..%2Fx/spec')).status).toBe(400);
   });
+  it('state exposes invocations from the trail branch', async () => {
+    const h = harness();
+    await h.signup(auth());
+    h.github.files['specages/r/trail:invocations.yaml'] = YAML.stringify({
+      items: [{ id: 'i1', kind: 'ci_fixer', status: 'queued', nodes: ['a.b'] }],
+    });
+    const st = (await (await h.req('GET', '/api/r/o/r/state')).json()) as any;
+    expect(st.invocations).toMatchObject([{ id: 'i1', kind: 'ci_fixer', status: 'queued' }]);
+  });
+  it('trail push webhook wakes SSE clients (realtime, no polling)', async () => {
+    const h = harness();
+    h.env.webhookSecret = 'hook-secret';
+    await h.signup(auth());
+    const res = await h.req('GET', '/api/r/o/r/events');
+    expect(res.headers.get('content-type')).toContain('text/event-stream');
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    const read = async (re: RegExp) => {
+      let got = '';
+      while (!re.test(got)) got += dec.decode((await reader.read()).value);
+      return got;
+    };
+    await read(/event: ready/);
+    const hook = (ref: string, sig?: string) => {
+      const body = JSON.stringify({ ref });
+      const good = 'sha256=' + createHmac('sha256', 'hook-secret').update(body).digest('hex');
+      return h.app.request('/hooks/trail', {
+        method: 'POST',
+        body,
+        headers: { 'x-hub-signature-256': sig ?? good, 'content-type': 'application/json' },
+      });
+    };
+    expect((await hook('refs/heads/specages/r/trail', 'sha256=bad')).status).toBe(401);
+    expect((await hook('refs/heads/specages/r/trail')).status).toBe(200);
+    await read(/event: trail/);
+    await reader.cancel();
+  });
+  it('state exposes active_nodes for in_progress work with an active run', async () => {
+    let skew = 0;
+    const h = harness({ now: () => Date.now() + skew });
+    await h.signup(auth());
+    const gh = h.github;
+    const hash = 'a'.repeat(12);
+    const item = (id: string, pr: number, state: string) => ({
+      id,
+      issue: pr,
+      pr,
+      state,
+      claims: { [`n-${id}`]: { hash, status: 'pending' } },
+    });
+    gh.files[`${'specages/r/trail'}:work.yaml`] = YAML.stringify({
+      items: [
+        item('w1', 1, 'in_progress'),
+        item('w2', 2, 'in_progress'),
+        item('w3', 3, 'in_review'),
+      ],
+    });
+    const get = async () =>
+      ((await (await h.req('GET', '/api/r/o/r/state')).json()) as any).active_nodes;
+    gh.activePrs = [1, 3];
+    expect(await get()).toEqual(['n-w1']);
+    gh.activePrs = null; // runs unreadable: fall back to in_progress work items
+    skew = 31_000;
+    expect(await get()).toEqual(['n-w1', 'n-w2']);
+  });
   it('save: 422 on lint errors, 409 on conflict, ok otherwise, author header', async () => {
     const h = harness();
     await h.signup(auth());
@@ -294,6 +361,22 @@ describe('API', () => {
     });
     expect(stale.status).toBe(409);
     expect(((await stale.json()) as any).content).toContain('shoot.new');
+  });
+  it('comments: images are stored with the comment and validated', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const post = (b: unknown) => h.req('POST', '/api/r/o/r/comments', b);
+    const png = { type: 'image/png', data: 'iVBORw0KGgo=' };
+    const ok = await post({ op: 'create', node: 'shoot.cap', body: 'see', images: [png] });
+    expect(ok.status).toBe(200);
+    expect(((await ok.json()) as any).threads[0].comments[0].images).toEqual([png]);
+    expect(h.github.files['specages/r/spec:comments.yaml']).toContain('iVBORw0KGgo=');
+    const bad = (images: unknown) => post({ op: 'reply', thread: 't-0001', body: 'x', images });
+    expect((await bad([{ type: 'image/svg+xml', data: 'AAAA' }])).status).toBe(400);
+    expect((await bad([{ type: 'image/png', data: '<script>' }])).status).toBe(400);
+    expect((await bad([{ type: 'image/png', data: 'A'.repeat(800000) }])).status).toBe(400);
+    expect((await bad(Array(5).fill(png))).status).toBe(400);
+    expect((await bad([png, png])).status).toBe(200);
   });
   it('comments: create, reply, resolve via spec-branch commits; agent events merge', async () => {
     const h = harness();
@@ -740,5 +823,54 @@ describe('auto-merge setup detection', () => {
       auto_merge: 'unverified',
       gate: 'unverified',
     });
+  });
+
+  it('serves project files only at a full commit sha', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const sha = 'a'.repeat(40);
+    h.github.repoFiles.set(`o/r:${sha}:src/a.ts`, 'hello');
+    const get = (q: string) => h.req('GET', `/api/r/o/r/file?${q}`);
+    expect(await (await get(`path=src/a.ts&commit=${sha}`)).json()).toEqual({ content: 'hello' });
+    expect((await get('path=src/a.ts&commit=main')).status).toBe(400);
+    expect((await get(`path=../x&commit=${sha}`)).status).toBe(400);
+    expect((await get(`path=src/b.ts&commit=${sha}`)).status).toBe(404);
+  });
+});
+
+describe('planner invocation check-in', () => {
+  it('adds an inv-* id to the context and a queued card on the changed nodes', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    const ctx = (h.github.dispatches[0].dispatch as any).context;
+    expect(ctx.invocation).toMatch(/^inv-/);
+    expect(ctx.invocation_kind).toBe('planner');
+    const y = YAML.parse(h.github.files[`${trailBranch('r')}:invocations.yaml`]);
+    expect(y.items).toHaveLength(1);
+    expect(y.items[0]).toMatchObject({ id: ctx.invocation, kind: 'planner', status: 'queued' });
+    expect(y.items[0].nodes).toContain('n');
+  });
+  it('still dispatches when the check-in fails', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    h.github.commitTrail = async () => {
+      throw new Error('boom');
+    };
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).planner).toBe('dispatched');
+    expect(h.github.dispatches).toHaveLength(1);
   });
 });

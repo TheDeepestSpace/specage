@@ -8,3 +8,5 @@ The reason is in the latest PR comment from specage or a reviewer, or in the ver
 Keep one `Spec:` trailer per completed claim on commits of the PR, `Spec-Release: <id>` with a reason in the PR body for unfinished ones. Run lint and tests before pushing.
 
 A workflow starts the specage review when the PR is opened or pushed to; do not start one yourself.
+- **CI failure** (`kind: ci_fixer`): read the failing check's log (`gh pr checks`, `gh run view --log-failed`), fix the cause in code or tests; never weaken or skip a test to turn CI green.
+- **Merge conflict** (`kind: conflict_resolver`): merge the base branch into the PR branch, resolve conflicts keeping the claimed behaviour, and push; do not rebase or force-push. Keep the `Spec:` trailers intact.

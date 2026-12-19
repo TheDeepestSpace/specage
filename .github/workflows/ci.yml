@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: 22, cache: npm}
       - run: npm ci
       - run: npm run build
@@ -23,12 +23,12 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test -c packages/web/playwright.config.ts
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with: {name: playwright-traces, path: packages/web/test-results}
       - name: Render the dogfood page (tbgwaf fixture + sample state)
         run: node packages/cli/dist/bin.js render --spec fixtures/tbgwaf/tbgwaf.specage --state fixtures/tbgwaf/state --out dogfood --repo ${{ github.repository }} --project tbgwaf
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: github.ref == 'refs/heads/main'
         with: {path: dogfood}
   visual:
@@ -38,14 +38,14 @@ jobs:
     container: mcr.microsoft.com/playwright:v1.64.1-noble
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: 22, cache: npm}
       - run: apt-get update && apt-get install -y --no-install-recommends build-essential python3 # better-sqlite3 falls back to node-gyp when no prebuilt binary
       - run: npm ci
       - run: npm run build
       - run: npx playwright test -c packages/web/visual/playwright.config.ts
         env: {HOME: /root}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: playwright-visual-report

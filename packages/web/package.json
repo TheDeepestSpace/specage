@@ -11,15 +11,18 @@
     "@codemirror/autocomplete": "^6.18.0",
     "@codemirror/commands": "^6.7.0",
     "@codemirror/language": "^6.10.0",
-    "@codemirror/lint": "^6.8.0",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.4.0",
-    "@codemirror/view": "^6.34.0",
+    "@codemirror/view": "^6.44.2",
     "@replit/codemirror-vim": "^6.4.0",
     "@simplewebauthn/browser": "^14.0.0",
-    "@specage/core": "*"
+    "@specage/core": "*",
+    "dictionary-en": "^4.0.0",
+    "nspell": "^2.1.5"
   },
   "devDependencies": {
     "@playwright/test": "^1.48.0",
+    "@types/nspell": "^2.1.6",
     "vite": "^5.4.0"
   }
 }

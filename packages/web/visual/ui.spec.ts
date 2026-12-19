@@ -1,8 +1,16 @@
+import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
-import { mockApi, THREADS } from './mocks.js';
+import { useBackend, THREADS } from './mocks.js';
+import { flatten, parse } from '@specage/core';
 
-async function openEditor(page: Page, spec?: string, text = 'Shooting', threads?: unknown[]) {
-  await mockApi(page, { spec, threads });
+async function openEditor(
+  page: Page,
+  spec?: string,
+  text = 'Shooting',
+  threads?: unknown[],
+  evidence?: unknown[],
+) {
+  await useBackend(page, { spec, threads, evidence });
   await page.goto('/r/acme/tbgwaf');
   await expect(page.locator('.cm-content')).toContainText(text);
   await expect(page.locator('.cm-gutters')).toBeVisible();
@@ -10,14 +18,14 @@ async function openEditor(page: Page, spec?: string, text = 'Shooting', threads?
 }
 
 test('repos list', async ({ page }) => {
-  await mockApi(page);
+  await useBackend(page);
   await page.goto('/');
   await expect(page.locator('#repos a')).toHaveCount(2);
   await expect(page).toHaveScreenshot('repos.png', { fullPage: true });
 });
 
 test('repos list: empty state', async ({ page }) => {
-  await mockApi(page, { repos: [], initRepos: [] });
+  await useBackend(page, { repos: [], initRepos: [] });
   await page.goto('/');
   await expect(page.locator('#repos')).toContainText('No specage-enabled repos found.');
   await expect(page).toHaveScreenshot('repos-empty.png', { fullPage: true });
@@ -69,6 +77,17 @@ test('editor: sidebar with pinned node', async ({ page }) => {
   await expect(page).toHaveScreenshot('editor-pinned.png');
 });
 
+test('status pane: statement font-family matches the code panel', async ({ page }) => {
+  await openEditor(page);
+  await page.locator('.cm-line', { hasText: 'never exceeds the magazine' }).click();
+  await expect(page.locator('#crumbs strong')).toHaveText('shoot.burst.cap');
+  const statement = page.locator('#pane .ptext-code').first();
+  await expect(statement).toBeVisible();
+  const family = (loc: ReturnType<Page['locator']>) =>
+    loc.evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(await family(statement)).toBe(await family(page.locator('.cm-scroller').first()));
+});
+
 test('editor: empty pane state', async ({ page }) => {
   await openEditor(page, '# empty\n', 'empty');
   await expect(page.locator('#pane')).toContainText('Place the cursor in a node.');
@@ -89,7 +108,34 @@ test('editor: vim toggle (persisted, mode indicator, :w saves)', async ({ page }
   await expect(page.locator('.cm-fat-cursor').first()).toBeVisible();
   await page.keyboard.press('i');
   await expect(mode).toHaveText('INSERT');
+  // insert mode: block cursor too (one character wide, no thin line)
+  const insertBlock = await page
+    .locator('.cm-cursor.cm-cursor-primary')
+    .first()
+    .evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { w: parseFloat(cs.width), border: cs.borderLeftStyle, bg: cs.backgroundColor };
+    });
+  expect(insertBlock.w).toBeGreaterThan(4);
+  expect(insertBlock.border).toBe('none');
+  expect(insertBlock.bg).not.toBe('rgba(0, 0, 0, 0)');
   await page.keyboard.type('x');
+  await page.keyboard.type('qx');
+  await expect(page.locator('.cm-content')).toContainText('qx');
+  const noBlink = () =>
+    page.evaluate(
+      () =>
+        getComputedStyle(document.querySelector('.cm-cursorLayer')!).animationName === 'none' &&
+        [...document.querySelectorAll('.cm-cursor')].every(
+          (c) => getComputedStyle(c).animationName === 'none',
+        ),
+    );
+  expect(await noBlink()).toBe(true);
+  await page.keyboard.type('qq');
+  await expect(mode).toHaveText('NORMAL');
+  expect(await noBlink()).toBe(true);
+  await page.keyboard.press('i');
+  await expect(mode).toHaveText('INSERT');
   await page.keyboard.press('Escape');
   await expect(mode).toHaveText('NORMAL');
   await page.keyboard.press('V');
@@ -218,18 +264,14 @@ test('comments: marker, thread popover, resolve/reopen filter, new thread', asyn
   await expect(panel).toContainText('Another thought');
 });
 
-const FIX_AM = 'Settings → General → Pull Requests: enable "Allow auto-merge".';
-const FIX_GATE =
-  'Settings → Branches (or Rules): require the status check "ci-gate" on the default branch.';
-
 test('editor: no setup badge once auto-merge is configured', async ({ page }) => {
   await openEditor(page);
   await expect(page.locator('.setup-badge')).toHaveCount(0);
 });
 
 test('editor: setup warning (missing)', async ({ page }) => {
-  await mockApi(page, {
-    setup: { auto_merge: 'missing', gate: 'missing', fix: [FIX_AM, FIX_GATE], ready: false },
+  await useBackend(page, {
+    setup: { auto_merge: 'missing', gate: 'missing' },
   });
   await page.goto('/r/acme/tbgwaf');
   await page.locator('.setup-badge').click();
@@ -238,11 +280,215 @@ test('editor: setup warning (missing)', async ({ page }) => {
 });
 
 test('editor: setup warning (unverified)', async ({ page }) => {
-  await mockApi(page, {
-    setup: { auto_merge: 'unverified', gate: 'unverified', fix: [FIX_AM, FIX_GATE], ready: false },
+  await useBackend(page, {
+    setup: { auto_merge: 'unverified', gate: 'unverified' },
   });
   await page.goto('/r/acme/tbgwaf');
   await page.locator('.setup-badge').click();
   await expect(page.locator('.setup-pop')).toContainText('unverified');
   await expect(page).toHaveScreenshot('setup-unverified.png');
+});
+
+test('comments: composer shows a pasted image thumbnail', async ({ page }) => {
+  await openEditor(page, undefined, 'Shooting', THREADS);
+  await page.locator('.cm-line', { hasText: '@shoot.burst.cap' }).first().click();
+  const box = page.locator('#threads textarea').last();
+  await box.fill('See this');
+  await box.evaluate((el) => {
+    // 1x1 red PNG, pasted as an image file
+    const b64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+    const bin = atob(b64);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'x.png', { type: 'image/png' }));
+    el.dispatchEvent(
+      new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(page.locator('#threads .thumbs .thumb')).toHaveCount(1);
+  // the real server's CSP must allow the data: thumbnail to render
+  await expect
+    .poll(() => page.locator('#threads .thumb').evaluate((i: HTMLImageElement) => i.naturalWidth))
+    .toBe(1);
+  await expect(page.locator('#threads')).toHaveScreenshot('composer-thumbnail.png');
+});
+
+const C = 'c'.repeat(40);
+const EVIDENCE = [
+  { kind: 'code', ref: 'src/gun.ts#L3-L6', commit: C },
+  { kind: 'code', ref: 'src/gun.ts#L20', commit: C },
+  { kind: 'code', ref: 'src/missing.ts', commit: C },
+  { kind: 'test', ref: 'test/gun.test.ts', commit: C },
+  { kind: 'screenshot', ref: 'shots/burst.png', commit: C },
+];
+
+// 1x1 transparent PNG: proof thumbnails point at github.com, which CI can't (and shouldn't) reach
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+test('editor: imp/prf badges and modals', async ({ page }) => {
+  await page.route('https://github.com/acme/tbgwaf/raw/**', (r) =>
+    r.fulfill({ contentType: 'image/png', body: PIXEL }),
+  );
+  await openEditor(page, undefined, 'Shooting', undefined, EVIDENCE);
+  const line = page.locator('.cm-line', { hasText: 'never exceeds the magazine' });
+  const imp = line.locator('.trace-badge.imp');
+  const prf = line.locator('.trace-badge.prf');
+  await expect(imp).toHaveText('imp');
+  await expect(prf).toHaveText('prf');
+  await expect(page.locator('.trace-badge')).toHaveCount(2); // only nodes with evidence
+
+  // hidden until the pointer or cursor is on the statement
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+  await expect(prf).toBeHidden();
+  await line.hover();
+  await expect(imp).toBeVisible();
+  await expect(prf).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+  await line.click({ position: { x: 5, y: 5 } }); // cursor on the line
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeVisible();
+  await expect(prf).toBeVisible();
+  await page.locator('.cm-line').first().click();
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+
+  await line.hover();
+  await imp.click();
+  const dlg = page.locator('dialog.trace-modal');
+  await expect(dlg.locator('.trace-tab')).toHaveText(['src/gun.ts', 'src/missing.ts']);
+  await expect(dlg.locator('.trace-file')).toContainText('src/gun.ts line 3');
+  await expect(dlg.locator('.cm-trace-hl')).toHaveCount(5); // L3-L6 + L20
+  await expect(page).toHaveScreenshot('trace-imp.png');
+  await dlg.locator('.trace-tab', { hasText: 'missing' }).click();
+  await expect(dlg.locator('.error')).toContainText('Cannot load src/missing.ts');
+  await dlg.locator('.trace-close').click();
+  await expect(dlg).toHaveCount(0);
+
+  await line.hover();
+  await prf.click();
+  await expect(dlg.locator('.trace-proofs li')).toHaveCount(2);
+  // proof images load asynchronously; wait for them to actually decode
+  await expect
+    .poll(() =>
+      dlg
+        .locator('img')
+        .evaluateAll((els) => els.every((i) => (i as HTMLImageElement).naturalWidth > 0)),
+    )
+    .toBe(true);
+  await expect(page).toHaveScreenshot('trace-prf.png');
+});
+
+test('trace pane: dispatch invocation cards show kind and status', async ({ page }) => {
+  await openEditor(page);
+  await page.locator('.cm-line', { hasText: 'never exceeds the magazine' }).click();
+  await expect(page.locator('#crumbs strong')).toHaveText('shoot.burst.cap');
+  const cards = page.locator('.inv-card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText('worker');
+  await expect(cards.first()).toContainText('in progress');
+  await expect(cards.nth(1)).toContainText('success');
+});
+
+const LONG_SPEC = `  Shooting @shoot {
+    A held trigger fires a burst of up to three shots and the HUD ammo bar drains one pip per shot until the magazine is empty @shoot.burst;
+    The player dies mid-burst if hit @shoot.death;
+  };
+`;
+
+// Also the source of the docs/examples/qqq-rewrap.gif frames: RECORD_QQQ_DIR=<dir> saves one PNG per step
+// (see scripts/record-qqq-gif.mjs).
+test('editor: qqq re-wraps a long statement (vim normal mode)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'desktop only');
+  const dir = process.env.RECORD_QQQ_DIR;
+  if (dir) mkdirSync(dir, { recursive: true });
+  const shot = async (n: string) => {
+    if (dir)
+      await page.screenshot({
+        path: `${dir}/${n}.png`,
+        clip: { x: 0, y: 0, width: 1280, height: 330 },
+      });
+  };
+  await openEditor(page, LONG_SPEC, 'A held trigger');
+  await page.locator('#vim').check();
+  const mode = page.locator('#vim-mode');
+  const line = page.locator('.cm-line', { hasText: 'A held trigger' });
+  await line.click();
+  await expect(mode).toHaveText('NORMAL');
+  const text = () => page.locator('.cm-content').innerText();
+  const before = await text();
+  expect(before.split('\n').some((l) => l.length > 100)).toBe(true);
+  await shot('1-before');
+  await page.keyboard.type('qq');
+  await shot('2-qq');
+  await page.keyboard.type('q');
+  await expect(page.locator('.cm-content')).toContainText('\\');
+  const after = (await text()).split('\n');
+  expect(after.every((l) => l.length <= 100)).toBe(true);
+  expect(after.filter((l) => l.endsWith(' \\')).length).toBeGreaterThan(0);
+  expect(after.join(' ').replace(/ \\\s+/g, ' ')).toContain(
+    'until the magazine is empty @shoot.burst;',
+  );
+  await shot('3-after');
+});
+
+test('code panel: statements in each state (implemented, in progress, planned, untracked)', async ({
+  page,
+}, info) => {
+  const spec = `
+  States @st {
+    Implemented statement @st.done;
+    In progress statement (agent running) @st.wip;
+    Planned statement @st.plan;
+    Untracked statement @st.none;
+  };
+`;
+  const h = (id: string) => flatten(parse(spec)).find((n) => n.id === id)!.hash;
+  const node = (id: string, status: string) => ({ spec_hash: h(id), status, evidence: [] });
+  await useBackend(page, {
+    spec,
+    activePrs: [7],
+    trail: {
+      'trace.yaml': {
+        retired_ids: [],
+        consumed_lineage: [],
+        nodes: {
+          'st.done': node('st.done', 'implemented'),
+          'st.wip': node('st.wip', 'in_progress'),
+          'st.plan': node('st.plan', 'planned'),
+        },
+      },
+      'work.yaml': {
+        items: [
+          {
+            id: 'w-wip',
+            issue: 1,
+            pr: 7,
+            state: 'in_progress',
+            relations: [],
+            claims: { 'st.wip': { hash: h('st.wip'), status: 'pending' } },
+          },
+        ],
+      },
+      'invocations.yaml': { items: [] },
+    },
+  });
+  // own repo: the server caches active PRs for 30s per repo
+  await page.goto('/r/acme/other');
+  await expect(page.locator('.cm-content')).toContainText('Untracked statement');
+  for (const st of ['implemented', 'in_progress', 'planned', 'unknown'])
+    await expect(page.locator(`.dot[data-status="${st}"]:visible`)).not.toHaveCount(0);
+  await expect(page.locator('.dot.pulse')).toHaveCount(2); // the leaf and its parent block
+  const shot = page.locator('.cm-editor');
+  await expect(shot).toHaveScreenshot('code-panel-states.png');
+  if (info.project.name === 'desktop' && process.env.UPDATE_DOCS)
+    await shot.screenshot({
+      path: 'docs/screenshots/code-panel-states.png',
+      animations: 'disabled',
+    });
 });

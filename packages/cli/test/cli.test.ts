@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import YAML from 'yaml';
 import { buildDispatch } from '../src/dispatch.js';
 import { buildPlannerDispatch } from '@specage/core';
 import { decide, verifyPr, type PrFacts } from '../src/verify.js';
@@ -667,6 +668,174 @@ describe('threads pending', () => {
     expect(run(['threads', 'pending', d, '--spec-dir', sp]).out).toContain(
       'no threads need a reply',
     );
+  });
+  it('--json includes comment images', () => {
+    const d = tmp();
+    const sp = tmp();
+    writeFileSync(
+      join(sp, 'comments.yaml'),
+      'threads:\n  - {id: t-0001, node: a, node_hash: abcdef012345, state: open, comments: [{id: t-0001.1, author: me, at: "2026-01-01T00:00:00Z", body: why, images: [{type: image/png, data: iVBORw0KGgo=}]}]}\n',
+    );
+    const r = run(['threads', 'pending', d, '--spec-dir', sp, '--json']);
+    expect(r.code).toBe(0);
+    expect(JSON.stringify(JSON.parse(r.out))).toContain(
+      '"images":[{"type":"image/png","data":"iVBORw0KGgo="}]',
+    );
+  });
+});
+
+describe('invocation check-in/check-out', () => {
+  it('upserts one record per dispatch id', async () => {
+    const { setInvocation } = await import('../src/callback.js');
+    const dir = mkdtempSync(join(tmpdir(), 'inv-'));
+    setInvocation(dir, { id: 'r1', kind: 'worker', status: 'in_progress', nodes: ['a'] });
+    setInvocation(dir, {
+      id: 'r1',
+      status: 'success',
+      runUrl: 'https://github.com/o/r/actions/runs/1',
+    });
+    const y = YAML.parse(readFileSync(join(dir, 'invocations.yaml'), 'utf8'));
+    expect(y.items).toHaveLength(1);
+    expect(y.items[0]).toMatchObject({ id: 'r1', kind: 'worker', status: 'success', nodes: ['a'] });
+    expect(y.items[0].started).toBeTruthy();
+    expect(y.items[0].finished).toBeTruthy();
+    expect(() => setInvocation(dir, { id: 'r2', status: 'queued' })).toThrow();
+  });
+
+  it('buildDispatch echoes the invocation id and kind into the context', async () => {
+    const { buildDispatch } = await import('../src/dispatch.js');
+    const d = buildDispatch({
+      kind: 'implement',
+      repo: 'o/r',
+      data_repo: 'o/d',
+      specage_repo: 'o/s',
+      prompt_ref: 'main',
+      project: 'p',
+      spec_ids: ['a@000000000000'],
+      issue: 1,
+      invocation: 'inv-1',
+    });
+    expect(d.context).toMatchObject({ invocation: 'inv-1', invocation_kind: 'worker' });
+  });
+});
+
+describe('example add', () => {
+  it('upserts the artifact index and rejects bad input', () => {
+    const d = mkdtempSync(join(tmpdir(), 'ex-'));
+    const args = (kind: string, url: string) => [
+      'example',
+      'add',
+      d,
+      '--id',
+      's-a',
+      '--hash',
+      'abcdef012345',
+      '--path',
+      'a.txt',
+      '--commit',
+      'abcdef1',
+      '--kind',
+      kind,
+      '--url',
+      url,
+    ];
+    expect(run(args('text', 'https://github.com/o/r/blob/abcdef1/a.txt')).code).toBe(0);
+    expect(run(args('gif', 'https://github.com/o/r/blob/abcdef1/a.gif')).code).toBe(0);
+    const y = readFileSync(join(d, 'examples.yaml'), 'utf8');
+    expect(y.match(/id: s-a/g)).toHaveLength(1);
+    expect(y).toContain('kind: gif');
+    expect(run(args('image', 'javascript:alert(1)')).code).not.toBe(0);
+  });
+});
+
+describe('invocation kinds in dispatch context', () => {
+  it('maps every kind to its invocation kind', async () => {
+    const { buildDispatch, invocationKind } = await import('../src/dispatch.js');
+    expect(invocationKind('review')).toBe('reviewer');
+    expect(invocationKind('implement')).toBe('worker');
+    for (const kind of ['ci_fixer', 'conflict_resolver'] as const) {
+      const d: any = buildDispatch({
+        kind,
+        repo: 'o/r',
+        data_repo: 'o/d',
+        specage_repo: 'o/s',
+        prompt_ref: 'main',
+        project: 'p',
+        spec_ids: ['a@000000000000'],
+        pr: 3,
+        invocation: 'inv-1',
+      });
+      expect(d.context).toMatchObject({ invocation: 'inv-1', invocation_kind: kind });
+    }
+  });
+});
+
+describe('state sync', () => {
+  const setup = () => {
+    const d = tmp();
+    writeFileSync(
+      join(d, 'work.yaml'),
+      YAML.stringify({
+        items: [
+          {
+            id: 'w1',
+            issue: 1,
+            pr: 10,
+            state: 'in_review',
+            claims: { 'a.b': { hash: 'aaaaaaaaaaaa', status: 'pending' } },
+          },
+          {
+            id: 'w2',
+            issue: 2,
+            pr: 11,
+            state: 'in_review',
+            claims: { c: { hash: 'cccccccccccc', status: 'pending' } },
+          },
+          {
+            id: 'w3',
+            issue: 3,
+            pr: 12,
+            state: 'in_review',
+            claims: { d: { hash: 'dddddddddddd', status: 'pending' } },
+          },
+        ],
+      }),
+    );
+    writeFileSync(
+      join(d, 'trace.yaml'),
+      YAML.stringify({
+        nodes: {
+          'a.b': { spec_hash: 'aaaaaaaaaaaa', status: 'in_progress', evidence: [] },
+          c: { spec_hash: 'cccccccccccc', status: 'in_progress', evidence: [] },
+          d: { spec_hash: 'dddddddddddd', status: 'in_progress', evidence: [] },
+        },
+      }),
+    );
+    return d;
+  };
+  const prs: Record<number, any> = {
+    10: { merged: true, mergeSha: 'abc123', messages: ['x\n\nSpec: a.b@aaaaaaaaaaaa'] },
+    11: { merged: true, mergeSha: 'def456', messages: ['x\n\nSpec: c@bbbbbbbbbbbb'] }, // stale hash
+    12: { merged: false, messages: ['x\n\nSpec: d@dddddddddddd'] },
+  };
+  it('marks matching merged PRs done/merged/implemented and leaves the rest; idempotent', async () => {
+    const { syncMerged } = await import('../src/sync.js');
+    const d = setup();
+    expect(syncMerged(d, (n) => prs[n] ?? null)).toEqual([10]);
+    const work = YAML.parse(readFileSync(join(d, 'work.yaml'), 'utf8'));
+    expect(work.items.map((i: any) => i.state)).toEqual(['merged', 'in_review', 'in_review']);
+    expect(work.items[0].claims['a.b'].status).toBe('done');
+    expect(work.items[1].claims.c.status).toBe('pending');
+    const trace = YAML.parse(readFileSync(join(d, 'trace.yaml'), 'utf8'));
+    expect(trace.nodes['a.b'].status).toBe('implemented');
+    expect(trace.nodes['a.b'].evidence).toEqual([
+      { kind: 'pr', ref: '10', commit: 'abc123', tier: 'asserted' },
+    ]);
+    expect(trace.nodes.c.status).toBe('in_progress');
+    expect(trace.nodes.d.status).toBe('in_progress');
+    const before = readFileSync(join(d, 'trace.yaml'), 'utf8');
+    expect(syncMerged(d, (n) => prs[n] ?? null)).toEqual([]);
+    expect(readFileSync(join(d, 'trace.yaml'), 'utf8')).toBe(before);
   });
 });
 

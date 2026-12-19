@@ -82,6 +82,22 @@ input[type='search'] {
   background: var(--card);
   color: var(--fg);
 }
+input[type='search']:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--acc);
+  outline-offset: 1px;
+}
+textarea {
+  width: 100%;
+  margin: 0.25rem 0;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  resize: vertical;
+}
 button,
 .btn {
   padding: 0.35rem 0.8rem;
@@ -230,6 +246,20 @@ pre {
 .st-in_progress {
   background: var(--c-in_progress);
 }
+.dot.pulse {
+  animation: dot-pulse 1.4s ease-in-out infinite;
+}
+@keyframes dot-pulse {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dot.pulse {
+    animation: none;
+  }
+}
 .st-implemented {
   background: var(--c-implemented);
 }
@@ -251,7 +281,6 @@ pre {
   padding: 0 1rem;
 }
 .auth textarea {
-  width: 100%;
   font-family: ui-monospace, monospace;
 }
 .split {
@@ -363,6 +392,14 @@ pre {
 .cm-editor .cm-line {
   padding: 0 0.75rem 0 0.9rem; /* breathing room between gutter and text */
 }
+.cm-editor .cm-ruler {
+  position: absolute;
+  top: 0;
+  width: 2px;
+  background: color-mix(in srgb, var(--fg) 40%, transparent); /* clearly visible, unlike --line */
+  pointer-events: none;
+  z-index: 0;
+}
 .cm-editor .cm-gutters {
   flex-shrink: 0;
   background: var(--card);
@@ -381,6 +418,18 @@ pre {
 .cm-editor .cm-scroller .cm-cursor,
 .cm-editor .cm-scroller .cm-dropCursor {
   border-left-color: var(--fg);
+}
+/* Vim: insert mode draws a block like normal mode (.cm-fat-cursor). drawSelection's .cm-cursor
+   only exists while vim is on, so the native caret is untouched otherwise. */
+.cm-editor .cm-scroller .cm-cursor {
+  border-left: none;
+  width: 1ch;
+  background: color-mix(in srgb, var(--fg) 55%, transparent);
+}
+.cm-editor .cm-cursor,
+.cm-editor .cm-fat-cursor,
+.cm-editor .cm-cursorLayer {
+  animation: none !important;
 }
 .toggle {
   display: inline-flex;
@@ -423,6 +472,12 @@ pre {
   border-radius: 50%;
   margin: 6px 3px;
 }
+.ptext-code {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
 .cm-spec-id {
   color: var(--acc);
   font-weight: 600;
@@ -439,12 +494,39 @@ pre {
   color: var(--mut);
   font-style: italic;
 }
+.cm-spell-error {
+  text-decoration: underline wavy red;
+  text-decoration-skip-ink: none;
+}
 .cm-spec-marker {
   color: var(--c-planned);
   font-weight: 600;
 }
 .cm-spec-escape {
   color: var(--c-in_progress);
+}
+.cm-brace-d0 {
+  color: #d4a000;
+}
+.cm-brace-d1 {
+  color: #c13fc1;
+}
+.cm-brace-d2 {
+  color: #1f7fd6;
+}
+.cm-brace-bad {
+  color: var(--c-contradiction);
+}
+/* lint diagnostics: yellow wavy underline over the diagnostic's range (spellcheck stays red) */
+.cm-editor .cm-lintRange,
+.cm-editor .cm-lintRange-warning,
+.cm-editor .cm-lintRange-error {
+  background-image: none;
+  padding-bottom: 0;
+  text-decoration: underline wavy #e0a800;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  text-decoration-skip-ink: none;
 }
 .cm-foldPlaceholder {
   background: var(--card);
@@ -601,12 +683,6 @@ body .cm-tooltip.cm-tooltip-autocomplete {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.threads textarea {
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0.25rem 0;
-  font: inherit;
-}
 
 /* ---- planner questions ---- */
 .q-badge {
@@ -632,12 +708,6 @@ body .cm-tooltip.cm-tooltip-autocomplete {
   flex-wrap: wrap;
   gap: 0.3rem;
   margin: 0.3rem 0;
-}
-.q-thread textarea {
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0.25rem 0;
-  font: inherit;
 }
 .setup {
   position: relative;
@@ -674,4 +744,144 @@ body .cm-tooltip.cm-tooltip-autocomplete {
 }
 .setup-pop .hint {
   opacity: 0.75;
+}
+
+.thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0;
+}
+.thumbs:empty {
+  display: none;
+}
+.thumb {
+  max-width: 96px;
+  max-height: 96px;
+  border: 1px solid var(--border, #ccc);
+  border-radius: 4px;
+}
+.thumb-wrap {
+  position: relative;
+  display: inline-block;
+}
+.thumb-x {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  cursor: pointer;
+}
+
+/* statement line background: same state colour as the gutter dot, as a subtle tint */
+.cm-editor .cm-line.cm-stmt {
+  background: color-mix(in srgb, var(--stmt-c) 14%, transparent);
+}
+.cm-editor .cm-line.st-line-unknown,
+.cm-editor .cm-line.st-line-absent {
+  --stmt-c: var(--c-unknown);
+}
+.cm-editor .cm-line.st-line-planned {
+  --stmt-c: var(--c-planned);
+}
+.cm-editor .cm-line.st-line-in_progress {
+  --stmt-c: var(--c-in_progress);
+}
+.cm-editor .cm-line.st-line-implemented,
+.cm-editor .cm-line.st-line-verified {
+  --stmt-c: var(--c-implemented);
+}
+.cm-editor .cm-line.st-line-stale {
+  --stmt-c: var(--c-stale);
+}
+.cm-editor .cm-line.st-line-contradiction {
+  --stmt-c: var(--c-contradiction);
+}
+@media (prefers-color-scheme: dark) {
+  .cm-editor .cm-line.cm-stmt {
+    background: color-mix(in srgb, var(--stmt-c) 20%, transparent);
+  }
+}
+
+/* ---- statement trace badges + modals ---- */
+.trace-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  vertical-align: middle;
+  cursor: pointer;
+  user-select: none;
+  visibility: hidden; /* no layout shift when shown */
+}
+.trace-badge.on {
+  visibility: visible;
+}
+.trace-badge.imp {
+  color: var(--c-in_progress);
+}
+.trace-badge.prf {
+  color: var(--c-planned);
+}
+dialog.trace-modal {
+  width: min(900px, 90vw);
+}
+.trace-tabs {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+.trace-tab[aria-selected='true'] {
+  border-color: var(--acc);
+  font-weight: 600;
+}
+.trace-file {
+  max-height: 60vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  font-size: 12px;
+}
+.trace-file .cm-editor {
+  background: var(--card);
+}
+.cm-trace-hl {
+  background: color-mix(in srgb, var(--c-implemented) 25%, transparent);
+}
+
+.inv-card {
+  border: 1px solid var(--border, #8886);
+  border-left-width: 4px;
+  border-radius: 4px;
+  padding: 4px 8px;
+  margin: 4px 0;
+}
+.inv-queued {
+  border-left-color: #888;
+}
+.inv-in_progress {
+  border-left-color: #d29922;
+}
+.inv-success {
+  border-left-color: #2da44e;
+}
+.inv-failure {
+  border-left-color: #cf222e;
+}
+
+details.example {
+  margin: 2px 0 6px 3.5rem;
+  font-size: 0.85em;
+}
+details.example img {
+  max-width: 100%;
+  display: block;
+}
+details.example pre {
+  overflow: auto;
+  margin: 4px 0;
 }

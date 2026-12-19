@@ -1,5 +1,5 @@
 import type { NodeView, SpecData } from '@specage/core/browser';
-import { evidenceView } from './evidence.js';
+import { evidenceView, workRefs } from './evidence.js';
 import { h, safeUrl, store, warningBanner } from './dom.js';
 import { byFilter, openCount, threadView, type ThreadFilter } from './threads.js';
 
@@ -45,6 +45,7 @@ const MARKER_LABEL: Record<string, string> = {
   impl: 'impl',
   invariant: 'invariant',
   proof: 'proof',
+  example: 'example',
   question: 'question',
   later: 'later',
 };
@@ -62,7 +63,7 @@ export function markerBadge(n: NodeView): HTMLElement | null {
 /** Text with the leading marker stripped (the badge shows it instead). */
 export function bodyText(n: NodeView): string {
   if (!n.marker || n.marker.unknown) return n.text;
-  return n.text.replace(/^(!\w+(\s+\w+)?:|\?|>later:)\s*/, '');
+  return n.text.replace(/^(!example|!\w+(\s+\w+)?:|\?|>later:)\s*/, '');
 }
 
 export function renderViewer(root: HTMLElement, data: SpecData) {
@@ -158,7 +159,9 @@ export function renderViewer(root: HTMLElement, data: SpecData) {
         h(
           'div',
           { class: 'work' },
-          `${w.id}${w.issue ? ` · issue #${w.issue}` : ''}${w.pr ? ` · PR #${w.pr}` : ''} · ${w.state}${c.hash !== n.hash ? ' (stale hash)' : ''}`,
+          w.id,
+          ...workRefs(w, repo, 'issue #'),
+          ` · ${w.state}${c.hash !== n.hash ? ' (stale hash)' : ''}`,
         ),
       );
     }

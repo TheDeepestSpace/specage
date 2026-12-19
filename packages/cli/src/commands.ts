@@ -1,8 +1,10 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import YAML from 'yaml';
 import {
   OutboxSchema,
+  InvocationKinds,
   QuestionsSchema,
   anchorQuestion,
   implementEntry,
@@ -19,6 +21,8 @@ import {
   lint,
   loadState,
   parseComments,
+  parseExamples,
+  ExampleArtifactSchema,
   loadComments,
   pendingThreads,
   summarize,
@@ -26,8 +30,14 @@ import {
   type Diagnostic,
   type SpecNode,
 } from '@specage/core';
-import { setWorkState } from './callback.js';
-import { buildDispatch, dispatchCommand, type DispatchContext } from './dispatch.js';
+import { setInvocation, setWorkState } from './callback.js';
+import { syncMerged } from './sync.js';
+import {
+  buildDispatch,
+  dispatchCommand,
+  invocationKind,
+  type DispatchContext,
+} from './dispatch.js';
 import { decide, type CallbackPayload, type PrFacts } from './verify.js';
 import {
   CliError,
@@ -97,6 +107,7 @@ export function cmdLint(a: Args): number {
   const file = a._[1];
   if (!file) throw new CliError('usage: specage lint <file> [--state <dir>] [--json]');
   const spec = readSpecFile(file);
+  const text = readFileSync(file, 'utf8');
   let ls;
   const sd = str(a, 'state');
   if (sd) {
@@ -108,7 +119,7 @@ export function cmdLint(a: Args): number {
       );
     ls = { retiredIds: state.trace.retired_ids, consumedLineage: state.trace.consumed_lineage };
   }
-  const diags = lint(spec, ls);
+  const diags = lint(spec, { ...ls, source: text });
   if (a.flags.json)
     out(
       JSON.stringify(
@@ -269,8 +280,65 @@ export function cmdThreads(a: Args): number {
   else
     for (const t of pending) {
       const last = t.comments[t.comments.length - 1];
-      out(`${t.id} on ${t.node}: ${last.author}: ${last.body}`);
+      out(
+        `${t.id} on ${t.node}: ${last.author}: ${last.body}${last.images?.length ? ` [${last.images.length} image(s); use --json]` : ''}`,
+      );
     }
+  return 0;
+}
+
+/**
+ * specage example add <trail dir> --id <stmt id> --hash <h> --path <p> --commit <sha> --kind text|image|gif --url <https url> [--text-file <f>]
+ * Upserts the artifact for the `!example` statement in <trail dir>/examples.yaml (one entry per id).
+ */
+export function cmdExample(a: Args): number {
+  const dir = a._[2];
+  if (a._[1] !== 'add' || !dir)
+    throw new CliError(
+      'usage: specage example add <trail dir> --id … --hash … --path … --commit … --kind … --url … [--text-file f]',
+    );
+  const tf = str(a, 'text-file');
+  const r = ExampleArtifactSchema.safeParse({
+    id: str(a, 'id'),
+    hash: str(a, 'hash'),
+    path: str(a, 'path'),
+    commit: str(a, 'commit'),
+    kind: str(a, 'kind'),
+    url: str(a, 'url'),
+    ...(tf ? { text: readFileSync(tf, 'utf8') } : {}),
+  });
+  if (!r.success)
+    throw new CliError(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+  const file = join(dir, 'examples.yaml');
+  const cur = parseExamples(existsSync(file) ? readFileSync(file, 'utf8') : null).examples;
+  const examples = [...cur.filter((e) => e.id !== r.data.id), r.data];
+  writeFileSync(file, YAML.stringify({ examples }));
+  out(`recorded example for ${r.data.id}`);
+  return 0;
+}
+
+/** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <trail checkout>] */
+export function cmdInvocation(a: Args): number {
+  const id = str(a, 'id');
+  const status = str(a, 'status');
+  if (!id || !status || !['queued', 'in_progress', 'success', 'failure'].includes(status))
+    throw new CliError(
+      'usage: specage invocation --id <id> --status queued|in_progress|success|failure [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <dir>]',
+    );
+  const kind = str(a, 'kind');
+  if (kind && !InvocationKinds.includes(kind as never))
+    throw new CliError(`--kind must be one of ${InvocationKinds.join(', ')}`);
+  try {
+    setInvocation(str(a, 'state-dir') ?? '.', {
+      id,
+      status,
+      kind,
+      nodes: str(a, 'nodes')?.split(',').filter(Boolean),
+      runUrl: str(a, 'run-url'),
+    });
+  } catch (e) {
+    throw new CliError((e as Error).message);
+  }
   return 0;
 }
 
@@ -368,7 +436,31 @@ export function cmdState(a: Args): number {
     }
     throw new CliError(`push failed after 5 tries: ${last}`, 3);
   }
-  throw new CliError('usage: specage state validate <dir> | commit -m <msg>');
+  if (sub === 'sync') {
+    const dir = a._[2];
+    const repo = str(a, 'repo');
+    if (!dir || !repo)
+      throw new CliError('usage: specage state sync <trail dir> --repo <owner/repo>');
+    const synced = syncMerged(dir, (n) => {
+      const pr = JSON.parse(gh(['api', `repos/${repo}/pulls/${n}`]));
+      if (!pr.merged) return { merged: false, messages: [] };
+      const commits = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/commits`]));
+      return {
+        merged: true,
+        mergeSha: pr.merge_commit_sha ?? undefined,
+        messages: [...commits.map((c: any) => c.commit.message as string), pr.body ?? ''],
+      };
+    });
+    out(
+      synced.length
+        ? `synced merged PRs: ${synced.map((n) => `#${n}`).join(' ')}`
+        : 'nothing to sync',
+    );
+    return 0;
+  }
+  throw new CliError(
+    'usage: specage state validate <dir> | commit -m <msg> | sync <dir> --repo <o/r>',
+  );
 }
 
 function sleepSync(ms: number) {
@@ -389,7 +481,7 @@ export function addedOutbox(range: string, cwd: string): string[] {
 }
 
 function loadQuestions(rev: string | undefined, cwd: string) {
-  let raw: string | null = null;
+  let raw: string;
   try {
     raw = rev
       ? git(['show', `${rev}:questions.yaml`], cwd)
@@ -444,7 +536,9 @@ export function cmdOutbox(a: Args): number {
     }
     const implement = entry.kind === 'implement';
     try {
+      const invocation = `inv-${randomUUID().slice(0, 8)}`;
       const dispatch = buildDispatch({
+        invocation,
         kind: implement ? 'implement' : 'amend',
         repo,
         data_repo: dataRepo,
@@ -464,6 +558,13 @@ export function cmdOutbox(a: Args): number {
       else {
         gh(cmd);
         out(`fired ${entry.id} -> #${entry.target}`);
+        // check-in: the dispatch is queued until callback.yml checks it out
+        setInvocation(cwd, {
+          id: invocation,
+          status: 'queued',
+          kind: invocationKind(implement ? 'implement' : 'amend'),
+          nodes: entry.spec_ids.map((s) => s.split('@')[0]),
+        });
         if (unfired)
           writeFileSync(
             join(cwd, f),
@@ -534,8 +635,11 @@ export function cmdCallback(a: Args): number {
     const intern = str(a, 'intern');
     if (!specage || !data || !intern)
       throw new CliError('redispatch needs --specage-repo, --data-repo and --intern');
+    const invocation = `inv-${randomUUID().slice(0, 8)}`;
     const dispatch = buildDispatch({
-      kind: prNum ? 'amend' : ctx.kind,
+      invocation,
+      kind:
+        prNum && ctx.kind !== 'ci_fixer' && ctx.kind !== 'conflict_resolver' ? 'amend' : ctx.kind,
       repo: ctx.repo,
       data_repo: data,
       specage_repo: specage,
@@ -553,7 +657,20 @@ export function cmdCallback(a: Args): number {
     const cmd = dispatchCommand(intern, str(a, 'workflow') ?? 'dispatcher.yml', dispatch);
     if (a.flags['dry-run']) out(`gh ${cmd.map((c) => JSON.stringify(c)).join(' ')}`);
     else gh(cmd);
-    if (stateDir) setWorkState(stateDir, at, 'in_progress');
+    if (stateDir) {
+      setWorkState(stateDir, at, 'in_progress');
+      if (!a.flags['dry-run'])
+        setInvocation(stateDir, {
+          id: invocation,
+          status: 'queued',
+          kind: invocationKind(
+            prNum && ctx.kind !== 'ci_fixer' && ctx.kind !== 'conflict_resolver'
+              ? 'amend'
+              : ctx.kind,
+          ),
+          nodes: ctx.spec_ids.map((s) => s.split('@')[0]),
+        });
+    }
   } else if (stateDir && !setWorkState(stateDir, at, d.state))
     out(`no work item for issue=${issue ?? '-'} pr=${prNum ?? '-'}; state unchanged`);
   return 0;

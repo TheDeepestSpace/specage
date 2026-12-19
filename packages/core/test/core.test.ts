@@ -150,6 +150,15 @@ describe('diff', () => {
     const r = d('a @x; b @y;', 'a2 @x; c @z;');
     expect(r.entries.map((e) => e.kind).sort()).toEqual(['added', 'changed', 'removed']);
   });
+  it('surfaces ? question nodes with unchanged hashing', () => {
+    const base = 'a @p { x @p.x; };';
+    const r = d(base, 'a @p { x @p.x; ? why x @p.q; };');
+    expect(r.entries).toHaveLength(1);
+    expect(r.entries[0]).toMatchObject({ kind: 'added', id: 'p.q' });
+    const n = parse('a @p { ? why x @p.q; };').roots[0].children[0];
+    expect(n.marker).toEqual({ name: 'question' });
+    expect(n.hash).toBe(parse('a @p { ? why x @p.q; };').roots[0].children[0].hash);
+  });
   it('move only yields moved', () => {
     const r = d('p @p { c @p.c; }; q @q { };', 'p @p { }; q @q { c @p.c; };');
     expect(r.entries.map((e) => e.kind)).toEqual(['moved']);
@@ -603,5 +612,71 @@ describe('pendingThreads', () => {
     ];
     expect(pendingThreads([th('t-0001', ['me'])], ev)).toEqual([]);
     expect(pendingThreads([th('t-0001', ['me', 'the-intern', 'me'])], [])).toHaveLength(1);
+  });
+});
+
+describe('invocations state', () => {
+  it('parses every dispatch kind and status; drops invalid files with an issue', async () => {
+    const { parseState } = await import('../src/state.js');
+    const kinds = ['planner', 'worker', 'reviewer', 'ci_fixer', 'conflict_resolver'];
+    const statuses = ['queued', 'in_progress', 'success', 'failure'];
+    const items = kinds.map((kind, i) => ({
+      id: `i${i}`,
+      kind,
+      status: statuses[i % 4],
+      nodes: ['a'],
+    }));
+    const r = parseState({ invocations: { items } });
+    expect(r.state.invocations.map((i) => i.kind)).toEqual(kinds);
+    expect(parseState({}).state.invocations).toEqual([]);
+    const bad = parseState({
+      invocations: { items: [{ id: 'x', kind: 'nope', status: 'queued' }] },
+    });
+    expect(bad.issues.length).toBe(1);
+  });
+});
+
+describe('!example', () => {
+  it('parses as a known marker without colon, no lint error', async () => {
+    const { parse, lint, parseExamples } = await import('../src/index.js');
+    const spec = parse('@a { !example a screenshot of the login page; plain; };');
+    const n = spec.roots[0].children[0];
+    expect(n.marker).toEqual({ name: 'example' });
+    expect(lint(spec).filter((d) => d.level === 'error')).toEqual([]);
+    expect(parse('!example: x;').roots[0].marker?.unknown).toBe(true);
+    expect(parseExamples(undefined).examples).toEqual([]);
+  });
+  it('validates the artifact index, dropping bad entries', async () => {
+    const { parseExamples } = await import('../src/index.js');
+    const r = parseExamples(`examples:
+  - {id: s-a, hash: "123456789012", path: a.txt, commit: abcdef1, kind: text, url: "https://github.com/o/r/blob/abcdef1/a.txt", text: hi}
+  - {id: s-b, hash: "123456789012", path: b.png, commit: abcdef1, kind: video, url: "https://x"}
+  - {id: s-c, hash: "123456789012", path: c.png, commit: abcdef1, kind: image, url: "javascript:alert(1)"}
+`);
+    expect(r.examples.map((e) => e.id)).toEqual(['s-a']);
+    expect(r.issues).toHaveLength(2);
+  });
+});
+
+describe('invocation helpers', () => {
+  it('upserts per kind and checks out; planner nodes come from the diff', async () => {
+    const { upsertInvocation, changedNodeIds, parse } = await import('../src/index.js');
+    const YAML = (await import('yaml')).default;
+    let t: string | null = null;
+    for (const kind of ['planner', 'worker', 'reviewer', 'ci_fixer', 'conflict_resolver']) {
+      t = upsertInvocation(t, { id: `i-${kind}`, kind, status: 'queued', nodes: ['a'] });
+      t = upsertInvocation(t, { id: `i-${kind}`, status: 'failure' });
+    }
+    const items = YAML.parse(t!).items;
+    expect(items.map((i: any) => i.kind)).toEqual([
+      'planner',
+      'worker',
+      'reviewer',
+      'ci_fixer',
+      'conflict_resolver',
+    ]);
+    expect(items.every((i: any) => i.status === 'failure' && i.finished)).toBe(true);
+    const ids = changedNodeIds(parse('a @a;\n'), parse('a @a;\nb @b;\n'));
+    expect(ids).toEqual(['b']);
   });
 });

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
+import { upsertInvocation, type InvocationUpdate } from '@specage/core';
 
 /** Set the state of the work item for an issue/PR in `<dir>/work.yaml`. Returns false if none matches. */
 export function setWorkState(
@@ -26,4 +27,15 @@ export function setWorkState(
   }
   if (hit) writeFileSync(file, String(doc));
   return hit;
+}
+
+export type { InvocationUpdate };
+
+/**
+ * Check-in / check-out: upsert one dispatch record in `<dir>/invocations.yaml`.
+ * Check-in sets queued/in_progress; check-out sets success/failure (and `finished`).
+ */
+export function setInvocation(dir: string, u: InvocationUpdate): void {
+  const file = join(dir, 'invocations.yaml');
+  writeFileSync(file, upsertInvocation(existsSync(file) ? readFileSync(file, 'utf8') : null, u));
 }

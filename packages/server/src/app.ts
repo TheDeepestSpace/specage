@@ -1,7 +1,8 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { Hono, type Context, type Next } from 'hono';
+import { streamSSE } from 'hono/streaming';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import {
   generateAuthenticationOptions,
@@ -17,12 +18,15 @@ import {
   parse,
   parseState,
   parseComments,
+  parseExamples,
   stringifyComments,
   mergeThreads,
   applyOp,
   CommentError,
   flatten,
   buildPlannerDispatch,
+  changedNodeIds,
+  upsertInvocation,
   parseYaml,
   QuestionsSchema,
   answerQuestion,
@@ -118,7 +122,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
         // CodeMirror (style-mod) injects <style> elements at runtime
         "style-src 'self' 'unsafe-inline'",
         "connect-src 'self'",
-        "img-src 'self' https://*.githubusercontent.com https://github.com",
+        "img-src 'self' data: https://*.githubusercontent.com https://github.com",
         "media-src 'self' https://*.githubusercontent.com",
         "frame-ancestors 'none'",
         "base-uri 'none'",
@@ -143,6 +147,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
   app.use('*', async (c, next) => {
     const m = c.req.method;
     if (m === 'GET' || m === 'HEAD') return next();
+    if (new URL(c.req.url).pathname === '/hooks/trail') return next(); // GitHub webhook: HMAC-signed instead
     if (c.req.header('origin') !== env.publicUrl) return c.json({ error: 'bad origin' }, 403);
     if (c.req.header('x-specage') !== '1')
       return c.json({ error: 'missing X-Specage header' }, 403);
@@ -458,8 +463,89 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     return c.json({ content, head_sha: head, path });
   });
 
-  app.get('/api/r/:owner/:repo/state', async (c) => {
+  // read-only source file of the project repo at a pinned commit (evidence code viewer)
+  app.get('/api/r/:owner/:repo/file', async (c) => {
+    const { owner, repo } = c.req.param();
+    const path = c.req.query('path') ?? '';
+    const sha = c.req.query('commit') ?? '';
+    if (!/^[0-9a-f]{40}$/.test(sha)) return c.json({ error: 'commit must be a full sha' }, 400);
+    if (!path || path.startsWith('/') || path.split('/').some((x) => x === '..' || x === ''))
+      return c.json({ error: 'bad path' }, 400);
+    const content = await github.getRepoFile(`${owner}/${repo}`, path, sha);
+    if (content === null) return c.json({ error: 'file not found or not readable' }, 404);
+    return c.json({ content });
+  });
+
+  // "active agent" = open work item in_progress whose PR has a queued/in-progress workflow run;
+  // when runs are unreadable, any in_progress work item counts. Cached 30s per repo.
+  const activeCache = new Map<string, { at: number; prs: number[] | null }>();
+  const activePrs = async (full: string): Promise<number[] | null> => {
+    const hit = activeCache.get(full);
+    if (hit && now() - hit.at < 30_000) return hit.prs;
+    let prs: number[] | null = null;
+    try {
+      prs = await github.getActivePrs(full);
+    } catch {
+      /* unreadable: fall back */
+    }
+    activeCache.set(full, { at: now(), prs });
+    return prs;
+  };
+
+  // ---- realtime: trail-branch commits (check-in/check-out of dispatches, etc.) push to open pages ----
+  const listeners = new Map<string, Set<() => void>>();
+  const notifyTrail = (project: string) => listeners.get(project)?.forEach((f) => f());
+  // GitHub push webhook on the data repo; signed with TRAIL_WEBHOOK_SECRET. A push to
+  // specages/<project>/trail wakes every SSE client watching <project>.
+  app.post('/hooks/trail', async (c) => {
+    const secret = env.webhookSecret;
+    const body = await c.req.text();
+    if (!secret) return c.json({ error: 'webhook not configured' }, 404);
+    const want = 'sha256=' + createHmac('sha256', secret).update(body).digest('hex');
+    if (!safeEqual(c.req.header('x-hub-signature-256') ?? '', want))
+      return c.json({ error: 'bad signature' }, 401);
+    let ref: string;
+    try {
+      ref = String(JSON.parse(body).ref ?? '');
+    } catch {
+      return c.json({ error: 'bad payload' }, 400);
+    }
+    const m = /^refs\/heads\/specages\/([\w.-]+)\/trail$/.exec(ref);
+    if (m) notifyTrail(m[1]);
+    return c.json({ ok: true });
+  });
+  app.get('/api/r/:owner/:repo/events', (c) => {
     const { repo } = c.req.param();
+    return streamSSE(c, async (stream) => {
+      let wake: (() => void) | undefined;
+      let pending = false;
+      const fire = () => {
+        pending = true;
+        wake?.();
+      };
+      const set = listeners.get(repo) ?? new Set();
+      listeners.set(repo, set);
+      set.add(fire);
+      stream.onAbort(() => {
+        set.delete(fire);
+        wake?.();
+      });
+      await stream.writeSSE({ event: 'ready', data: '' });
+      while (!stream.aborted) {
+        if (!pending)
+          await Promise.race([new Promise<void>((r) => (wake = r)), stream.sleep(25_000)]);
+        if (stream.aborted) break;
+        if (pending) {
+          pending = false;
+          await stream.writeSSE({ event: 'trail', data: '' });
+        } else await stream.writeSSE({ event: 'ping', data: '' });
+      }
+      set.delete(fire);
+    });
+  });
+
+  app.get('/api/r/:owner/:repo/state', async (c) => {
+    const { owner, repo } = c.req.param();
     const f = async (p: string) => {
       const t = await github.getFile(p, trailBranch(repo));
       return t === null ? undefined : parseYaml(t);
@@ -467,15 +553,28 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     const { state, issues } = parseState({
       trace: await f('trace.yaml'),
       work: await f('work.yaml'),
+      invocations: await f('invocations.yaml'),
       questions: await f('questions.yaml'),
       thread_events: await f('thread-events.yaml'),
     });
     const { threads } = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
+    const ex = parseExamples(await github.getFile('examples.yaml', trailBranch(repo)));
+    const working = state.work.items.filter((w) => w.state === 'in_progress');
+    const runs = working.length ? await activePrs(`${owner}/${repo}`) : [];
+    const active_nodes = [
+      ...new Set(
+        working
+          .filter((w) => runs === null || (w.pr !== null && runs.includes(w.pr)))
+          .flatMap((w) => Object.keys(w.claims)),
+      ),
+    ];
     return c.json({
       ...state,
+      active_nodes,
+      examples: ex.examples,
       threads: mergeThreads(threads, state.thread_events),
       report: null,
-      warnings: issues.map((i) => `${i.file} ${i.message}`),
+      warnings: [...issues.map((i) => `${i.file} ${i.message}`), ...ex.issues],
     });
   });
 
@@ -506,9 +605,15 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     const str = (v: unknown) => (typeof v === 'string' ? v : '');
     const clean =
       op.op === 'create'
-        ? { op: 'create' as const, node: str(op.node), node_hash: '', body: str(op.body) }
+        ? {
+            op: 'create' as const,
+            node: str(op.node),
+            node_hash: '',
+            body: str(op.body),
+            images: op.images,
+          }
         : op.op === 'reply'
-          ? { op: 'reply' as const, thread: str(op.thread), body: str(op.body) }
+          ? { op: 'reply' as const, thread: str(op.thread), body: str(op.body), images: op.images }
           : { op: op.op as 'resolve' | 'reopen', thread: str(op.thread) };
     const author = db.cred(sess(c).cid)?.label ?? 'owner';
     const path = cfgOf(c).spec_file;
@@ -612,6 +717,37 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
   // Planner session for a saved spec commit: one dispatch_agent per successful save (a commit that lost
   // the race or failed lint never gets here). Failure is reported, not fatal: the spec is already committed
   // and the cursor stays put, so the next save's range (cursor..head) covers it.
+  const checkInPlanner = async (
+    path: string,
+    project: string,
+    id: string,
+    before: string | null,
+    after: string,
+  ) => {
+    let nodes: string[] = [];
+    try {
+      const old = before ? await github.getFile(path, before) : null;
+      const cur = await github.getFile(path, after);
+      nodes = changedNodeIds(parse(old ?? ''), parse(cur ?? ''));
+    } catch {
+      /* nodes are advisory; the card still shows */
+    }
+    for (let i = 0; i < 3; i++) {
+      try {
+        const text = await github.getFile('invocations.yaml', trailBranch(project));
+        await github.commitTrail(project, {
+          path: 'invocations.yaml',
+          content: upsertInvocation(text, { id, kind: 'planner', status: 'queued', nodes }),
+          message: `invocation: ${id} queued`,
+        });
+        return;
+      } catch (e) {
+        if (!(e instanceof Conflict)) throw e;
+      }
+    }
+    throw new Error(`check-in of ${id} lost the race 3 times`);
+  };
+
   const firePlanner = async (
     cfg: ReturnType<typeof ConfigSchema.parse>,
     owner: string,
@@ -619,15 +755,27 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     after: string,
   ): Promise<'dispatched' | 'failed'> => {
     try {
+      const invocation = `inv-${randomUUID().slice(0, 8)}`;
+      const before = await github.getCursor(project);
+      // check-in first (queued until callback.yml checks it out) so a fast callback never precedes it;
+      // best effort: a missing card must not block the dispatch
+      try {
+        await checkInPlanner(cfg.spec_file, project, invocation, before, after);
+      } catch (e) {
+        console.error(
+          `planner check-in ${owner}/${project} ${invocation}: ${(e as Error).message}`,
+        );
+      }
       const dispatch = buildPlannerDispatch({
         repo: cfg.repo ?? `${owner}/${project}`,
         data_repo: cfg.data_repo ?? env.dataRepo,
         specage_repo: env.specageRepo,
         prompt_ref: 'main',
         project,
-        before: await github.getCursor(project),
+        before,
         after,
         backend: cfg.intern.backend,
+        invocation,
       });
       await github.dispatchAgent(cfg.intern.repo, cfg.intern.workflow, dispatch);
       db.audit('planner', `${owner}/${project}`, 'ok');
@@ -656,7 +804,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     } catch {
       /* state is advisory for lint */
     }
-    const diags = lint(spec, { retiredIds: retired });
+    const diags = lint(spec, { retiredIds: retired, source: body.content });
     if (hasErrors(diags)) {
       db.audit('save', `${owner}/${repo}`, '422');
       return c.json({ diagnostics: diags }, 422);

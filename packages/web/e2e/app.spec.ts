@@ -83,6 +83,14 @@ test('login with the passkey after logout', async () => {
   await expect(page).toHaveURL(/localhost:8788\/$/);
 });
 
+test('editor: statement lines get a state-coloured background', async () => {
+  await page.goto('/r/o/r');
+  const line = page.locator('.cm-line', { hasText: 'Limit magazine' });
+  await expect(line).toHaveClass(/st-line-verified/);
+  const bg = await line.evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(bg).not.toBe('rgba(0, 0, 0, 0)');
+});
+
 test('editor: gutter dots follow the trace, live hashing marks edits stale', async () => {
   await page.goto('/r/o/r');
   await expect(page.locator('.cm-content')).toContainText('Limit magazine');
@@ -96,6 +104,96 @@ test('editor: gutter dots follow the trace, live hashing marks edits stale', asy
   await expect(page.locator('.dot[data-status="stale"]')).toHaveCount(2);
   await page.keyboard.press('Control+z');
   await expect(page.locator('.dot[data-status="verified"]')).toHaveCount(1);
+});
+
+test('editor: braces auto-close, overtype, backspace pair, and colour by depth', async () => {
+  await page.goto('/r/o/r');
+  await expect(page.locator('.cm-content')).toContainText('Limit magazine');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('{');
+  await expect(page.locator('.cm-line', { hasText: '{}' })).toHaveCount(1);
+  await page.keyboard.type('{');
+  await expect(page.locator('.cm-line', { hasText: '{{}}' })).toHaveCount(1);
+  await expect(page.locator('.cm-brace-d0')).toHaveCount(2);
+  await expect(page.locator('.cm-brace-d1')).toHaveCount(2);
+  await page.keyboard.type('}');
+  await page.keyboard.type('}');
+  await expect(page.locator('.cm-line', { hasText: '{{}}' })).toHaveCount(1);
+  await expect(page.locator('.cm-line', { hasText: '{{}}}' })).toHaveCount(0);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Backspace');
+  await expect(page.locator('.cm-line', { hasText: '{{}}' })).toHaveCount(0);
+  await expect(page.locator('.cm-line', { hasText: '{}' })).toHaveCount(1);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+});
+
+test('editor: only { auto-closes; ( and " insert no closing char', async () => {
+  await page.goto('/r/o/r');
+  await expect(page.locator('.cm-content')).toContainText('Limit magazine');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('(');
+  await page.keyboard.type('"');
+  const last = page.locator('.cm-line').last();
+  await expect(last).toHaveText('("');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+});
+
+test('code panel draws a 100-column ruler', async () => {
+  await page.goto('/r/o/r');
+  await expect(page.locator('.cm-content')).toContainText('Limit magazine');
+  const ruler = page.locator('.cm-scroller > .cm-ruler');
+  await expect(ruler).toHaveCount(1);
+  const [rx, cx, pad, cw] = await page.evaluate(() => {
+    const r = document.querySelector('.cm-ruler') as HTMLElement;
+    const c = document.querySelector('.cm-content') as HTMLElement;
+    const l = document.querySelector('.cm-line') as HTMLElement;
+    const m = document.createElement('span');
+    m.textContent = 'x'.repeat(100);
+    m.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+    l.appendChild(m);
+    const w = m.getBoundingClientRect().width / 100;
+    m.remove();
+    return [r.offsetLeft, c.offsetLeft, parseFloat(getComputedStyle(l).paddingLeft), w];
+  });
+  expect(Math.abs(rx - (cx + pad + 100 * cw))).toBeLessThan(2);
+  const [bg, line] = await page.evaluate(() => {
+    const r = document.querySelector('.cm-ruler') as HTMLElement;
+    const p = document.createElement('i');
+    p.style.background = getComputedStyle(document.documentElement).getPropertyValue('--line');
+    document.body.appendChild(p);
+    const l = getComputedStyle(p).backgroundColor;
+    p.remove();
+    return [getComputedStyle(r).backgroundColor, l];
+  });
+  expect(bg).not.toBe(line);
+  await page.screenshot({ path: 'test-results/ruler.png' });
+});
+
+test('editor: in-editor spellcheck underlines misspellings on load, not ids/refs/markers', async () => {
+  await page.goto('/r/o/r');
+  const content = page.locator('.cm-content');
+  await expect(content).toContainText('Limit magazine');
+  await expect(content).toHaveAttribute('spellcheck', 'false'); // native check is off; ours is `.cm-spell-error`
+  await expect(content.locator('.cm-spec-id').first()).toBeVisible();
+  const before = await content.textContent(); // textContent: trace badges are visibility-hidden off-cursor, innerText would skip them
+  await page.locator('.cm-line', { hasText: 'Limit magazine' }).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' mispelled');
+  await expect(content).toContainText('mispelled'); // typing is untouched by spellcheck
+  // in-editor check underlines the misspelling (debounced) but never ids/refs/markers
+  // (a lint range can split one word's underline into several spans, so compare the joined text)
+  await expect
+    .poll(async () => (await content.locator('.cm-spell-error').allInnerTexts()).join(''))
+    .toBe('mispelled');
+  await page.keyboard.press('Control+z');
+  expect(await content.textContent()).toBe(before);
 });
 
 test('GRAMMAR.md tab is rendered, read-only, and keeps spec edits', async () => {
@@ -139,6 +237,18 @@ test('lint is shown on the client and enforced by the server (422)', async () =>
   await page.keyboard.press('Control+End');
   await page.keyboard.type('\nx @dup.id; y @dup.id;');
   await expect(page.locator('.cm-lintRange-error')).toBeVisible({ timeout: 3000 });
+  const deco = await page
+    .locator('.cm-lintRange-error')
+    .first()
+    .evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return {
+        line: cs.textDecorationLine,
+        style: cs.textDecorationStyle,
+        color: cs.textDecorationColor,
+      };
+    });
+  expect(deco).toEqual({ line: 'underline', style: 'wavy', color: 'rgb(224, 168, 0)' });
   await page.locator('#save').click();
   await expect(page.locator('#diagnostics')).toContainText('E003');
   await expect(page.locator('#status')).toContainText('Not saved');
@@ -183,6 +293,19 @@ test('save, then a conflict with a 3-way view and re-apply', async () => {
   await expect(page.locator('#conflict .chg').first()).toBeVisible();
   await page.locator('#reapply').click();
   await expect(page.locator('#status')).toContainText('Saved');
+});
+
+test('saved spec is a real commit on the sandbox data repo', () => {
+  const git = (...a: string[]) =>
+    execFileSync('git', ['--git-dir', '/tmp/specage-e2e/sandbox/data.git', ...a], {
+      encoding: 'utf8',
+    });
+  const log = git('log', '--format=%s', 'refs/heads/specages/r/spec').split('\n');
+  expect(log.length).toBeGreaterThan(2);
+  expect(log[0]).toMatch(/^spec/);
+  const spec = git('show', 'refs/heads/specages/r/spec:r.specage');
+  expect(spec).toContain('@shoot.mine;');
+  expect(spec).toContain('@shoot.mine2;');
 });
 
 test('add project: preview, step-up passkey assertion, then POST', async () => {

@@ -1,6 +1,11 @@
+import { scanBraces } from './braces.js';
+import { vimExt } from './vimext.js';
+import { rewrapCurrent } from './linewrap.js';
 import {
   acceptCompletion,
   autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
   completionKeymap,
   type CompletionContext,
   type CompletionResult,
@@ -13,6 +18,7 @@ import {
   foldKeymap,
   foldedRanges,
 } from '@codemirror/language';
+import { specTokens } from './highlight.js';
 import { linter, lintGutter, type Diagnostic as CmDiag } from '@codemirror/lint';
 import {
   Compartment,
@@ -27,7 +33,7 @@ import {
   EditorView,
   GutterMarker,
   ViewPlugin,
-  drawSelection,
+  WidgetType,
   gutter,
   hoverTooltip,
   keymap,
@@ -35,17 +41,39 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
-import { Vim, getCM, vim } from '@replit/codemirror-vim';
-import { diff as coreDiff, lint, parse, type State, type Thread } from '@specage/core/browser';
+import { Vim, getCM } from '@replit/codemirror-vim';
+import {
+  diff as coreDiff,
+  lint,
+  parse,
+  type ExampleArtifact,
+  type State,
+  type Thread,
+} from '@specage/core/browser';
 import { api, ApiError, loadMe } from './api.js';
-import { analyse, dotStatus, nodeAtLine, slug, type Analysis } from './analysis.js';
+import {
+  analyse,
+  dotClass,
+  dotPulse,
+  dotStatus,
+  diagRange,
+  nodeAtLine,
+  slug,
+  statementLines,
+  statementLastLines,
+  type Analysis,
+} from './analysis.js';
 import { conflictDialog } from './conflict.js';
 import { h, setupBadge, store, warningBanner, type SetupInfo } from './dom.js';
 import grammarSrc from '../../../protocol/GRAMMAR.md?raw';
 import { renderMarkdown } from './markdown.js';
 import { openFor } from './questions.js';
+import { loadChecker, misspellings, type Checker } from './spellcheck.js';
 import { renderPane } from './tracepane.js';
+import { badges } from './traces.js';
+import { openImpModal, openPrfModal } from './tracemodal.js';
 import { openCount } from './threads.js';
+import { exampleDropdown } from './examples.js';
 import { aggregateText } from './viewer.js';
 
 const VIM_KEY = 'editor-vim';
@@ -56,6 +84,7 @@ const schemeTheme = (dark: boolean) => EditorView.theme({}, { dark });
 const emptyState = (): State => ({
   trace: { retired_ids: [], consumed_lineage: [], nodes: {} },
   work: { items: [] },
+  invocations: [],
   questions: [],
   thread_events: [],
 });
@@ -68,17 +97,22 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   }
   let spec: { content: string; head_sha: string; path: string };
   let state: State = emptyState();
+  let active = new Set<string>();
   let threads: Thread[] = [];
+  let examples: ExampleArtifact[] = [];
   let warnings: string[] = [];
   try {
     [spec, state] = await Promise.all([
       api('GET', `/api/r/${repo}/spec`),
       api('GET', `/api/r/${repo}/state`).then((s: any) => {
         threads = s.threads ?? [];
+        examples = s.examples ?? [];
         warnings = s.warnings ?? [];
+        active = new Set<string>(s.active_nodes ?? []);
         return {
           trace: s.trace,
           work: s.work,
+          invocations: s.invocations ?? [],
           questions: s.questions,
           thread_events: [],
         } as State;
@@ -87,6 +121,21 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   } catch (e: any) {
     root.replaceChildren(h('p', { class: 'error' }, `Cannot open ${repo}: ${e.message}`));
     return;
+  }
+  // realtime: the server pushes an event when the trail branch gets a commit (dispatch check-in/out)
+  if (typeof EventSource !== 'undefined') {
+    const es = new EventSource(`/api/r/${repo}/events`);
+    es.addEventListener('trail', () => {
+      api('GET', `/api/r/${repo}/state`)
+        .then((s: any) => {
+          state = { ...state, work: s.work, invocations: s.invocations ?? [], trace: s.trace };
+          active = new Set<string>(s.active_nodes ?? []);
+          examples = s.examples ?? [];
+          view.dispatch({ effects: setState.of(null) });
+          paneUpdate();
+        })
+        .catch(() => {});
+    });
   }
   let baseSha = spec.head_sha;
   let baseText = spec.content;
@@ -101,15 +150,18 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   });
 
   class Dot extends GutterMarker {
-    constructor(readonly status: string) {
+    constructor(
+      readonly status: string,
+      readonly pulse = false,
+    ) {
       super();
     }
     eq(o: Dot) {
-      return o.status === this.status;
+      return o.status === this.status && o.pulse === this.pulse;
     }
     toDOM() {
       const s = document.createElement('span');
-      s.className = `dot st-${this.status}`;
+      s.className = dotClass(this.status, this.pulse);
       s.title = this.status.replace('_', ' ');
       s.dataset.status = this.status;
       return s;
@@ -120,7 +172,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     lineMarker(view, line) {
       const a = view.state.field(analysisField);
       const n = a.byLine.get(view.state.doc.lineAt(line.from).number);
-      return n && n.id ? new Dot(dotStatus(n, state)) : null;
+      return n && n.id ? new Dot(dotStatus(n, state), dotPulse(n, state, active)) : null;
     },
     lineMarkerChange: (u) => u.transactions.some((t) => t.effects.some((e) => e.is(setState))),
     initialSpacer: () => new Dot('unknown'),
@@ -189,6 +241,176 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     },
   });
 
+  // small `imp` (orange) / `prf` (purple) badges at the end of a statement's first line; click opens the trace modal
+  class TraceBadge extends WidgetType {
+    constructor(
+      readonly kind: 'imp' | 'prf',
+      readonly id: string,
+    ) {
+      super();
+    }
+    eq(o: TraceBadge) {
+      return o.kind === this.kind && o.id === this.id;
+    }
+    toDOM() {
+      const s = document.createElement('span');
+      s.className = `trace-badge ${this.kind}`;
+      s.dataset.kind = this.kind;
+      s.dataset.stmt = this.id;
+      s.title = this.kind === 'imp' ? 'implementation trace' : 'proof trace';
+      s.textContent = this.kind;
+      // keep the editor selection / vim mode untouched
+      s.addEventListener('mousedown', (e) => e.preventDefault());
+      s.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const ev = state.trace.nodes[this.id]?.evidence ?? [];
+        (this.kind === 'imp' ? openImpModal : openPrfModal)(repo, this.id, ev);
+      });
+      return s;
+    }
+    ignoreEvent() {
+      return true;
+    }
+  }
+  const traceBadges = ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      hovered: string | null = null;
+      constructor(readonly v: EditorView) {
+        this.decorations = this.build(v);
+        // badges are hidden unless the pointer or cursor is on any line of their statement
+        v.dom.addEventListener('mousemove', this.onMove);
+        v.dom.addEventListener('mouseleave', this.onLeave);
+        this.schedule();
+      }
+      destroy() {
+        this.v.dom.removeEventListener('mousemove', this.onMove);
+        this.v.dom.removeEventListener('mouseleave', this.onLeave);
+      }
+      stmtAt(ln: number): string | null {
+        return statementLines(this.v.state.field(analysisField)).get(ln)?.id ?? null;
+      }
+      onMove = (e: MouseEvent) => {
+        // moving onto the badge itself keeps the statement active
+        if ((e.target as HTMLElement).closest?.('.trace-badge')) return;
+        const pos = this.v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+        this.hovered = this.stmtAt(this.v.state.doc.lineAt(pos).number);
+        this.refresh();
+      };
+      onLeave = () => {
+        this.hovered = null;
+        this.refresh();
+      };
+      refresh() {
+        const sel = this.v.state;
+        const cur = this.stmtAt(sel.doc.lineAt(sel.selection.main.head).number);
+        for (const el of this.v.dom.querySelectorAll<HTMLElement>('.trace-badge'))
+          el.classList.toggle('on', el.dataset.stmt === this.hovered || el.dataset.stmt === cur);
+      }
+      schedule() {
+        this.v.requestMeasure({ read: () => null, write: () => this.refresh() });
+      }
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.transactions.some((t) => t.effects.some((e) => e.is(setState))))
+          this.decorations = this.build(u.view);
+        this.schedule();
+      }
+      build(v: EditorView): DecorationSet {
+        const doc = v.state.doc;
+        const out: Range<Decoration>[] = [];
+        const an = v.state.field(analysisField);
+        const last = statementLastLines(an);
+        for (const [ln, n] of statementLines(an)) {
+          if (ln > doc.lines || !n.id) continue;
+          const b = badges(state.trace.nodes[n.id]?.evidence ?? []);
+          for (const kind of ['imp', 'prf'] as const)
+            // imp: only on the statement's last line; prf keeps its per-line behavior
+            if (b[kind] && (kind === 'prf' || last.get(n) === ln))
+              out.push(
+                Decoration.widget({ widget: new TraceBadge(kind, n.id), side: 1 }).range(
+                  doc.line(ln).to,
+                ),
+              );
+        }
+        return Decoration.set(out, true);
+      }
+    },
+    { decorations: (p) => p.decorations },
+  );
+
+  // state-tinted background on every line of a statement (scope statements: header..`{` and `}` only)
+  const lineTint = ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(v: EditorView) {
+        this.decorations = this.build(v);
+      }
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.transactions.some((t) => t.effects.some((e) => e.is(setState))))
+          this.decorations = this.build(u.view);
+      }
+      build(v: EditorView): DecorationSet {
+        const doc = v.state.doc;
+        const out: Range<Decoration>[] = [];
+        for (const [ln, n] of statementLines(v.state.field(analysisField)))
+          if (ln <= doc.lines)
+            out.push(
+              Decoration.line({ class: `cm-stmt st-line-${dotStatus(n, state)}` }).range(
+                doc.line(ln).from,
+              ),
+            );
+        return Decoration.set(out, true);
+      }
+    },
+    { decorations: (p) => p.decorations },
+  );
+
+  // closed-by-default dropdown under each `!example` statement, showing its submitted artifact
+  class ExampleWidget extends WidgetType {
+    constructor(
+      readonly art: ExampleArtifact | undefined,
+      readonly hash: string,
+    ) {
+      super();
+    }
+    eq(o: ExampleWidget) {
+      return JSON.stringify(o.art) === JSON.stringify(this.art) && o.hash === this.hash;
+    }
+    toDOM() {
+      return exampleDropdown(this.art, this.hash);
+    }
+    ignoreEvent() {
+      return true;
+    }
+  }
+  const buildExamples = (st: EditorState): DecorationSet => {
+    const doc = st.doc;
+    const an = st.field(analysisField);
+    const last = statementLastLines(an);
+    const out: Range<Decoration>[] = [];
+    for (const [n, ln] of last) {
+      if (n.marker?.name !== 'example' || !n.id || ln > doc.lines) continue;
+      out.push(
+        Decoration.widget({
+          widget: new ExampleWidget(
+            examples.find((e) => e.id === n.id),
+            n.hash,
+          ),
+          block: true,
+          side: 1,
+        }).range(doc.line(ln).to),
+      );
+    }
+    return Decoration.set(out, true);
+  };
+  const exampleField = StateField.define<DecorationSet>({
+    create: buildExamples,
+    update: (deco, tr) =>
+      tr.docChanged || tr.effects.some((e) => e.is(setState)) ? buildExamples(tr.state) : deco,
+    provide: (f) => EditorView.decorations.from(f),
+  });
+
   const foldBySpec = foldService.of((st, from, to) => {
     const a = st.field(analysisField);
     const b = a.blocks.find((r) => r.open >= from && r.open <= to);
@@ -212,16 +434,6 @@ export async function renderEditor(root: HTMLElement, repo: string) {
       h('span', { class: 'cm-foldPlaceholder', onclick }, `… ${prepared || ''}`),
   });
 
-  const decoRe: [RegExp, string][] = [
-    [/(?<=^|\s)#[^\n]*/gm, 'cm-spec-comment'],
-    [/\\[{};@#\\]|\\(?=[ \t]*\r?$)/gm, 'cm-spec-escape'],
-    [
-      /(?<!\\)@[a-z][a-z0-9_.-]*(?:\s*<-\s*[a-z][a-z0-9_.-]*(?:\s*,\s*[a-z][a-z0-9_.-]*)*)?/g,
-      'cm-spec-id',
-    ],
-    [/(?<![\w$\\])\$[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*/g, 'cm-spec-ref'],
-    [/(?<=(?:^|[;{}])\s*)(?:!\w+(?:[ \t]+\w+)?:|\?|>later:)/gm, 'cm-spec-marker'],
-  ];
   const highlight = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
@@ -232,16 +444,88 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         if (u.docChanged) this.decorations = this.build(u.view);
       }
       build(v: EditorView): DecorationSet {
-        const text = v.state.doc.toString();
-        const out: Range<Decoration>[] = [];
-        for (const [re, cls] of decoRe)
-          for (const m of text.matchAll(re))
-            if (m[0])
-              out.push(Decoration.mark({ class: cls }).range(m.index!, m.index! + m[0].length));
+        const out: Range<Decoration>[] = specTokens(v.state.doc.toString()).map((t) =>
+          Decoration.mark({ class: t.cls }).range(t.from, t.to),
+        );
+        // brace pairs coloured by nesting depth
+        for (const { at, depth } of scanBraces(v.state.doc.toString()))
+          out.push(
+            Decoration.mark({ class: depth < 0 ? 'cm-brace-bad' : `cm-brace-d${depth}` }).range(
+              at,
+              at + 1,
+            ),
+          );
         return Decoration.set(out, true);
       }
     },
     { decorations: (p) => p.decorations },
+  );
+
+  // Spellcheck prose (ids, $refs, markers, escapes excluded) on load and, debounced, on edit.
+  const spell = ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet = Decoration.none;
+      checker: Checker | null = null;
+      timer = 0;
+      destroyed = false;
+      constructor(readonly v: EditorView) {
+        void loadChecker().then((c) => {
+          if (this.destroyed) return;
+          this.checker = c;
+          this.run();
+        });
+      }
+      update(u: ViewUpdate) {
+        if (!u.docChanged) {
+          this.decorations = this.decorations.map(u.changes);
+          return;
+        }
+        this.decorations = this.decorations.map(u.changes);
+        window.clearTimeout(this.timer);
+        this.timer = window.setTimeout(() => this.run(), 300);
+      }
+      run() {
+        if (!this.checker) return;
+        const marks = misspellings(this.v.state.doc.toString(), this.checker).map((w) =>
+          Decoration.mark({ class: 'cm-spell-error' }).range(w.from, w.to),
+        );
+        this.decorations = Decoration.set(marks, true);
+        this.v.dispatch({}); // redraw with the new decorations
+      }
+      destroy() {
+        this.destroyed = true;
+        window.clearTimeout(this.timer);
+      }
+    },
+    { decorations: (p) => p.decorations },
+  );
+
+  // vertical ruler at column 100; lives in the scroller so it scrolls with the content
+  const RULER_COL = 100;
+  const ruler = ViewPlugin.fromClass(
+    class {
+      dom: HTMLElement;
+      constructor(readonly v: EditorView) {
+        this.dom = document.createElement('div');
+        this.dom.className = 'cm-ruler';
+        this.dom.setAttribute('aria-hidden', 'true');
+        v.scrollDOM.appendChild(this.dom);
+        this.place();
+      }
+      update(u: ViewUpdate) {
+        if (u.geometryChanged || u.docChanged || u.viewportChanged) this.place();
+      }
+      place() {
+        const v = this.v;
+        const line = v.contentDOM.querySelector('.cm-line');
+        const pad = line ? parseFloat(getComputedStyle(line).paddingLeft) || 0 : 0;
+        this.dom.style.left = `${v.contentDOM.offsetLeft + pad + RULER_COL * v.defaultCharacterWidth}px`;
+        this.dom.style.height = `${v.contentHeight}px`;
+      }
+      destroy() {
+        this.dom.remove();
+      }
+    },
   );
 
   const enclosingBlockId = (a: Analysis, pos: number): string => {
@@ -254,15 +538,14 @@ export async function renderEditor(root: HTMLElement, repo: string) {
 
   const lintSource = linter(
     (view): CmDiag[] => {
-      const doc = view.state.doc;
+      const text = view.state.doc.toString();
       const a = view.state.field(analysisField);
       return lint(a.spec, {
         retiredIds: state.trace.retired_ids,
         consumedLineage: state.trace.consumed_lineage,
+        source: text,
       }).map((d) => {
-        const line = doc.line(Math.min(Math.max(d.line, 1), doc.lines));
-        const from = Math.min(line.from + Math.max(d.column - 1, 0), line.to);
-        const to = Math.max(Math.min(line.to, from + 60), Math.min(from + 1, doc.length));
+        const { from, to } = diagRange(text, d);
         const diag: CmDiag = {
           from,
           to,
@@ -282,6 +565,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     { label: '!constraint:', detail: 'constraint', apply: '!constraint: ' },
     { label: '!impl:', detail: 'implementation note', apply: '!impl: ' },
     { label: '!proof', detail: 'proof (e.g. !proof video:)', apply: '!proof ' },
+    { label: '!example', detail: 'artifact the agent must provide', apply: '!example ' },
     { label: '?', detail: 'open question' },
     { label: '>later:', detail: 'deferred item' },
   ].map((o) => ({ type: 'keyword', ...o }));
@@ -497,9 +781,6 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   // ---- vim (opt-in, persisted) ----
   const vimConf = new Compartment();
   const scheme = new Compartment();
-  // drawSelection is needed for visual-mode selections; only on while vim is on so the
-  // default (native) caret/selection is unchanged otherwise.
-  const vimExt = () => [vim(), drawSelection()];
   const showMode = (mode: string, sub?: string) => {
     vimMode.textContent =
       `${mode}${sub === 'linewise' ? ' line' : sub === 'blockwise' ? ' block' : ''}`
@@ -525,6 +806,26 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   });
   // `:w` (and `:write`) saves through the same path as Mod-s / the Save button
   Vim.defineEx('write', 'w', () => void save());
+  // `qq` in insert mode leaves it (only active while the vim extension is on)
+  Vim.map('qq', '<Esc>', 'insert');
+  // `qqq` in normal mode re-wraps the statement under the cursor (shadows macro recording)
+  Vim.defineEx('rewrap', 'rewrap', (cm: { cm6: EditorView }) => void rewrapCurrent(cm.cm6));
+  // A plain `Vim.map('qqq', ...)` never fires: the built-in `q<register>` full-matches on `qq`
+  // first. So `q` itself is an action that counts consecutive presses; any other key resets it.
+  let qRun = 0;
+  editorEl.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'q' && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt') qRun = 0;
+    },
+    true,
+  );
+  Vim.defineAction('rewrapOnThirdQ', (cm: { cm6: EditorView }) => {
+    if (++qRun < 3) return;
+    qRun = 0;
+    rewrapCurrent(cm.cm6);
+  });
+  Vim.mapCommand('q', 'action', 'rewrapOnThirdQ', {}, { context: 'normal' });
 
   let tabEscape = false;
   const view: EditorView = new EditorView({
@@ -537,6 +838,9 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         scheme.of(schemeTheme(darkMq.matches)),
         analysisField,
         lineNumbers(),
+        lineTint,
+        exampleField,
+        traceBadges,
         statusGutter,
         questionGutter,
         commentGutter,
@@ -544,7 +848,12 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         foldBySpec,
         folding,
         history(),
+        closeBrackets(),
+        // only `{` auto-closes; ( [ ' " ` stay literal in spec prose
+        EditorState.languageData.of(() => [{ closeBrackets: { brackets: ['{'] } }]),
         highlight,
+        spell,
+        ruler,
         lintSource,
         lintGutter(),
         refTooltip,
@@ -581,6 +890,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
           },
           ...foldKeymap,
           ...completionKeymap,
+          ...closeBracketsKeymap,
           ...defaultKeymap,
           ...historyKeymap,
         ]),
@@ -591,7 +901,8 @@ export async function renderEditor(root: HTMLElement, repo: string) {
           }
           if (u.docChanged) refreshButtons();
         }),
-        EditorView.contentAttributes.of({ 'aria-label': 'Spec editor' }),
+        // in-editor spellcheck (see `spell`); native spellcheck only fires on focus/edit, so it is off
+        EditorView.contentAttributes.of({ 'aria-label': 'Spec editor', spellcheck: 'false' }),
       ],
     }),
   });

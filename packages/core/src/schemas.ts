@@ -145,9 +145,31 @@ export const OutboxSchema = z.object({
 });
 export type OutboxEntry = z.infer<typeof OutboxSchema>;
 
+export const InvocationKinds = [
+  'planner',
+  'worker',
+  'reviewer',
+  'ci_fixer',
+  'conflict_resolver',
+] as const;
+/** One dispatch run, written by the unconditional check-in (queued/in_progress) and check-out (success/failure) steps. */
+export const InvocationSchema = z.object({
+  id: z.string(),
+  kind: z.enum(InvocationKinds),
+  status: z.enum(['queued', 'in_progress', 'success', 'failure']),
+  /** spec node ids the dispatch is part of */
+  nodes: z.array(z.string()).default([]),
+  run_url: z.string().optional(),
+  started: z.string().optional(),
+  finished: z.string().optional(),
+});
+export const InvocationsSchema = z.object({ items: z.array(InvocationSchema).default([]) });
+export type Invocation = z.infer<typeof InvocationSchema>;
+
 export interface State {
   trace: Trace;
   work: Work;
+  invocations: Invocation[];
   questions: Question[];
   thread_events: ThreadEvent[];
 }
@@ -156,11 +178,15 @@ export interface State {
 // Human-authored threads live in `comments.yaml` on the spec branch. Agents never write the spec
 // branch, so their replies/resolutions are events in `thread-events.yaml` on the trail branch;
 // `mergeThreads` folds both into the view shown to people.
+/** An image attached to a comment: MIME type plus base64 payload (see `validateImages`). */
+export const CommentImageSchema = z.object({ type: z.string(), data: z.string() });
+export type CommentImage = z.infer<typeof CommentImageSchema>;
 export const CommentSchema = z.object({
   id: z.string(),
   author: z.string(),
   at: z.string(),
   body: z.string(),
+  images: z.array(CommentImageSchema).optional(),
 });
 export const ThreadSchema = z.object({
   id: z.string(),
@@ -172,6 +198,28 @@ export const ThreadSchema = z.object({
   resolved_at: z.string().optional(),
 });
 export const CommentsFileSchema = z.object({ threads: z.array(ThreadSchema).default([]) });
+/**
+ * Example-artifact index (`examples.yaml` on the trail branch): one entry per `!example` statement,
+ * written by automation from the implementing PR's `Example:` lines.
+ */
+export const ExampleArtifactSchema = z.object({
+  /** the `!example` statement id and the statement hash the artifact was made for */
+  id: z.string(),
+  hash: Hash,
+  /** artifact path in the project repo, pinned to a commit */
+  path: z.string(),
+  commit: z.string().regex(/^[0-9a-f]{7,40}$/),
+  kind: z.enum(['text', 'image', 'gif']),
+  /** https link to the artifact source (blob URL; for image/gif it must render in an <img>) */
+  url: z.string().regex(/^https:\/\//),
+  /** inline content, text artifacts only */
+  text: z.string().optional(),
+});
+export const ExamplesFileSchema = z.object({
+  examples: z.array(ExampleArtifactSchema).default([]),
+});
+export type ExampleArtifact = z.infer<typeof ExampleArtifactSchema>;
+
 export type Comment = z.infer<typeof CommentSchema>;
 export type Thread = z.infer<typeof ThreadSchema>;
 

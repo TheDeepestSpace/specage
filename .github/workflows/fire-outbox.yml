@@ -30,7 +30,7 @@ jobs:
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "bad sha"; exit 1; }
           [[ "$PROJECT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad project"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: {node-version: 22, cache: npm}
       - run: npm ci --ignore-scripts
       - run: npx tsc -b packages/core packages/cli
@@ -68,7 +68,7 @@ jobs:
         env: {GH_TOKEN: '${{ steps.app.outputs.token }}'}
         run: |
           cd "$RUNNER_TEMP/trail"
-          git diff --quiet -- outbox && { echo "nothing fired"; exit 0; }
+          git diff --quiet -- outbox invocations.yaml && [ -z "$(git ls-files -o --exclude-standard invocations.yaml)" ] && { echo "nothing fired"; exit 0; }
           SLUG="${{ steps.app.outputs.app-slug }}"; BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${SLUG}[bot]"; git config user.email "${BOT_ID}+${SLUG}[bot]@users.noreply.github.com"
-          node "$GITHUB_WORKSPACE/packages/cli/dist/bin.js" state commit -m "outbox: mark fired" --dir .
+          node "$GITHUB_WORKSPACE/packages/cli/dist/bin.js" state commit -m "outbox: mark fired, check in invocations" --dir .
