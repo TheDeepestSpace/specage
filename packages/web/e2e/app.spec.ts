@@ -295,6 +295,19 @@ test('save, then a conflict with a 3-way view and re-apply', async () => {
   await expect(page.locator('#status')).toContainText('Saved');
 });
 
+test('saved spec is a real commit on the sandbox data repo', () => {
+  const git = (...a: string[]) =>
+    execFileSync('git', ['--git-dir', '/tmp/specage-e2e/sandbox/data.git', ...a], {
+      encoding: 'utf8',
+    });
+  const log = git('log', '--format=%s', 'refs/heads/specages/r/spec').split('\n');
+  expect(log.length).toBeGreaterThan(2);
+  expect(log[0]).toMatch(/^spec/);
+  const spec = git('show', 'refs/heads/specages/r/spec:r.specage');
+  expect(spec).toContain('@shoot.mine;');
+  expect(spec).toContain('@shoot.mine2;');
+});
+
 test('add project: preview, step-up passkey assertion, then POST', async () => {
   await page.goto('/');
   await page.locator('#init-repo').selectOption('o/new');

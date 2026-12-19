@@ -6,11 +6,15 @@ import { createApp } from './app.js';
 import { openDb } from './db.js';
 import { loadEnv } from './env.js';
 import { FakeGitHub } from './fake-github.js';
+import { GitSandboxGitHub } from './sandbox.js';
 
 if (process.env.NODE_ENV !== 'development')
   throw new Error('e2e-server requires NODE_ENV=development');
 const env = loadEnv();
-const gh = new FakeGitHub();
+// SANDBOX_DIR: back the data repo with real git (<dir>/data.git) and a fixture code repo (<dir>/code)
+const gh = process.env.SANDBOX_DIR
+  ? new GitSandboxGitHub(process.env.SANDBOX_DIR)
+  : new FakeGitHub();
 gh.files['specages/r/trail:trace.yaml'] = `retired_ids: [old.id]
 nodes:
   shoot.burst:
