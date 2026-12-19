@@ -776,7 +776,22 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   Vim.map('qq', '<Esc>', 'insert');
   // `qqq` in normal mode re-wraps the statement under the cursor (shadows macro recording)
   Vim.defineEx('rewrap', 'rewrap', (cm: { cm6: EditorView }) => void rewrapCurrent(cm.cm6));
-  Vim.map('qqq', ':rewrap<CR>', 'normal');
+  // A plain `Vim.map('qqq', ...)` never fires: the built-in `q<register>` full-matches on `qq`
+  // first. So `q` itself is an action that counts consecutive presses; any other key resets it.
+  let qRun = 0;
+  editorEl.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'q' && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt') qRun = 0;
+    },
+    true,
+  );
+  Vim.defineAction('rewrapOnThirdQ', (cm: { cm6: EditorView }) => {
+    if (++qRun < 3) return;
+    qRun = 0;
+    rewrapCurrent(cm.cm6);
+  });
+  Vim.mapCommand('q', 'action', 'rewrapOnThirdQ', {}, { context: 'normal' });
 
   let tabEscape = false;
   const view: EditorView = new EditorView({
