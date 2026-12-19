@@ -745,6 +745,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
         if (!(e instanceof Conflict)) throw e;
       }
     }
+    throw new Error(`check-in of ${id} lost the race 3 times`);
   };
 
   const firePlanner = async (
@@ -756,6 +757,15 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     try {
       const invocation = `inv-${randomUUID().slice(0, 8)}`;
       const before = await github.getCursor(project);
+      // check-in first (queued until callback.yml checks it out) so a fast callback never precedes it;
+      // best effort: a missing card must not block the dispatch
+      try {
+        await checkInPlanner(cfg.spec_file, project, invocation, before, after);
+      } catch (e) {
+        console.error(
+          `planner check-in ${owner}/${project} ${invocation}: ${(e as Error).message}`,
+        );
+      }
       const dispatch = buildPlannerDispatch({
         repo: cfg.repo ?? `${owner}/${project}`,
         data_repo: cfg.data_repo ?? env.dataRepo,
@@ -768,8 +778,6 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
         invocation,
       });
       await github.dispatchAgent(cfg.intern.repo, cfg.intern.workflow, dispatch);
-      // check-in: queued until callback.yml checks it out; attached to the nodes the pushed range changed
-      await checkInPlanner(cfg.spec_file, project, invocation, before, after);
       db.audit('planner', `${owner}/${project}`, 'ok');
       return 'dispatched';
     } catch (e) {

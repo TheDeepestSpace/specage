@@ -857,4 +857,20 @@ describe('planner invocation check-in', () => {
     expect(y.items[0]).toMatchObject({ id: ctx.invocation, kind: 'planner', status: 'queued' });
     expect(y.items[0].nodes).toContain('n');
   });
+  it('still dispatches when the check-in fails', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    h.github.commitTrail = async () => {
+      throw new Error('boom');
+    };
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).planner).toBe('dispatched');
+    expect(h.github.dispatches).toHaveLength(1);
+  });
 });
