@@ -93,6 +93,9 @@ export interface BackendOpts {
   spec?: string;
   setup?: { auto_merge: string; gate: string };
   initRepos?: { repo: string; private: boolean }[];
+  /** replace the default trace/work/invocations */
+  trail?: Record<string, unknown>;
+  activePrs?: number[];
 }
 
 /**
@@ -114,7 +117,8 @@ export async function useBackend(page: Page, o: BackendOpts = {}) {
   const r = await page.request.post('/__visual/scenario', {
     data: {
       spec: o.spec ?? SPEC,
-      trail: {
+      activePrs: o.activePrs,
+      trail: o.trail ?? {
         'trace.yaml': st.trace,
         'work.yaml': st.work,
         'invocations.yaml': { items: st.invocations },
