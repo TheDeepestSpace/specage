@@ -1,5 +1,6 @@
 import { scanBraces } from './braces.js';
 import { vimExt } from './vimext.js';
+import { rewrapCurrent } from './linewrap.js';
 import {
   acceptCompletion,
   autocompletion,
@@ -773,6 +774,9 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   Vim.defineEx('write', 'w', () => void save());
   // `qq` in insert mode leaves it (only active while the vim extension is on)
   Vim.map('qq', '<Esc>', 'insert');
+  // `qqq` in normal mode re-wraps the statement under the cursor (shadows macro recording)
+  Vim.defineEx('rewrap', 'rewrap', (cm: { cm6: EditorView }) => void rewrapCurrent(cm.cm6));
+  Vim.map('qqq', ':rewrap<CR>', 'normal');
 
   let tabEscape = false;
   const view: EditorView = new EditorView({
