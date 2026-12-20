@@ -1,4 +1,5 @@
 // Planner (discovery) dispatch for the-intern's generic `dispatch_agent`, fired by the specage server on spec save.
+import type { Spec, SpecNode } from './model.js';
 const REPO = /^[\w.-]+\/[\w.-]+$/;
 const REF = /^[\w][\w./-]*$/;
 
@@ -63,4 +64,29 @@ export function buildPlannerDispatch(o: PlannerOpts): Record<string, unknown> {
   if (o.model) d.model = o.model;
   if (o.effort) d.effort = o.effort;
   return d;
+}
+
+/**
+ * Resolve the planner's `backend`/`model` from the spec: the `planner agent` block's `@backend` and
+ * `@model` variable declarations (value = the statement text). Absent values are omitted so the caller
+ * can fall back to its config.
+ */
+export function resolvePlannerAgent(spec: Spec): { backend?: string; model?: string } {
+  const find = (nodes: SpecNode[]): SpecNode | null => {
+    for (const n of nodes) {
+      if (n.type === 'block' && n.text.trim().toLowerCase() === 'planner agent') return n;
+      const r = find(n.children);
+      if (r) return r;
+    }
+    return null;
+  };
+  const block = find(spec.roots);
+  const out: { backend?: string; model?: string } = {};
+  if (!block) return out;
+  for (const c of block.children) {
+    if (c.type !== 'leaf' || !c.text.trim()) continue;
+    if (c.variable === 'backend') out.backend = c.text.trim();
+    else if (c.variable === 'model') out.model = c.text.trim();
+  }
+  return out;
 }

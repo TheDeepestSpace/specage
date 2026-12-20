@@ -206,6 +206,36 @@ describe('planner dispatch', () => {
     await h.req('PUT', '/api/r/o/r/spec', { content: 'a @x; b @x;\n', base_sha: j.head_sha });
     expect(h.github.dispatches).toHaveLength(1);
   });
+  it('pins backend/model from the planner agent block, following spec edits', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const spec = (m: string) =>
+      `planner agent { @backend = claude; @model = ${m}; is dispatched; };\n`;
+    let base = h.github.head().sha;
+    let r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: spec('claude-opus-5-5'),
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    base = ((await r.json()) as any).head_sha;
+    r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: spec('claude-sonnet-5-5'),
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    const d = h.github.dispatches.map((x: any) => x.dispatch);
+    expect(d[0]).toMatchObject({ backend: 'claude', model: 'claude-opus-5-5' });
+    expect(d[1]).toMatchObject({ backend: 'claude', model: 'claude-sonnet-5-5' });
+  });
+  it('omits model when the spec declares none', async () => {
+    const h = harness();
+    await h.signup(auth());
+    await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: h.github.head().sha,
+    });
+    expect((h.github.dispatches[0].dispatch as any).model).toBeUndefined();
+  });
   it('keeps the save when the dispatch fails', async () => {
     const h = harness();
     await h.signup(auth());
