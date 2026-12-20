@@ -122,11 +122,18 @@ export function parseComments(text: string | null | undefined): {
   if (!text) return { threads: [], issues: [] };
   let raw: unknown;
   try {
+    // parseDocument collects syntax errors instead of throwing; a half-parsed file must not look valid.
+    const doc = YAML.parseDocument(text);
+    if (doc.errors.length) throw doc.errors[0];
     raw = parseYaml(text);
   } catch (e) {
     return { threads: [], issues: [`comments.yaml: ${(e as Error).message}`] };
   }
-  const r = CommentsFileSchema.safeParse(raw ?? {});
+  // A non-empty file must carry a `threads` list (stringifyComments always writes one); anything
+  // else (e.g. a mangled file) is invalid rather than "no threads", so callers never overwrite it.
+  if (!raw || typeof raw !== 'object' || !Array.isArray((raw as any).threads))
+    return { threads: [], issues: ['comments.yaml: missing threads list'] };
+  const r = CommentsFileSchema.safeParse(raw);
   if (r.success) return { threads: r.data.threads, issues: [] };
   return {
     threads: [],

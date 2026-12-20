@@ -22,6 +22,7 @@ import {
   stringifyComments,
   mergeThreads,
   applyOp,
+  assertAppendOnly,
   CommentError,
   flatten,
   buildPlannerDispatch,
@@ -624,11 +625,23 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       const specText = (await github.getFile(path, specBranch(repo))) ?? '';
       const hashes: Record<string, string> = {};
       for (const n of flatten(parse(specText))) if (n.id) hashes[n.id] = n.hash;
-      const cur = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
+      // Read pinned to `head` (same commit we parent on), never the moving branch name: a stale or
+      // newer read must not be written back over the parent. A failed read aborts; only a 404 at
+      // this exact commit means "no file yet", and an empty body is never treated as "no threads".
+      let commentsText: string | null;
+      try {
+        commentsText = await github.getFile(COMMENTS_FILE, head);
+      } catch (e) {
+        return githubFailure(c, e, 'comment', `${owner}/${repo}`);
+      }
+      if (commentsText !== null && !commentsText.trim())
+        return c.json({ error: 'comments.yaml is empty, refusing to overwrite' }, 422);
+      const cur = parseComments(commentsText);
       if (cur.issues.length) return c.json({ error: 'comments.yaml is invalid' }, 422);
       let next;
       try {
         next = applyOp(cur.threads, clean, author, new Date(now()).toISOString(), hashes);
+        assertAppendOnly(cur.threads, next);
       } catch (e) {
         if (e instanceof CommentError) return c.json({ error: e.message }, 400);
         throw e;
