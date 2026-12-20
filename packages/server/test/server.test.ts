@@ -436,6 +436,35 @@ describe('API', () => {
     );
     expect(noCsrf.status).toBe(403);
   });
+  it('comments: never overwrites comments.yaml on a failed, empty or lossy read', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const post = (b: unknown) => h.req('POST', '/api/r/o/r/comments', b);
+    const key = 'specages/r/spec:comments.yaml';
+    expect((await post({ op: 'create', node: 'shoot.cap', body: 'one' })).status).toBe(200);
+    const before = h.github.files[key];
+    const commits = h.github.commits.length;
+    // read failure aborts with 502, file untouched
+    const getFile = h.github.getFile.bind(h.github);
+    h.github.getFile = async (path: string, ref: string) => {
+      if (path === 'comments.yaml') throw new Error('GitHub 500');
+      return getFile(path, ref);
+    };
+    expect((await post({ op: 'create', node: 'shoot.cap', body: 'two' })).status).toBe(502);
+    h.github.getFile = getFile;
+    // empty / unparseable file is refused, not treated as "no threads"
+    h.github.files[key] = '';
+    expect((await post({ op: 'create', node: 'shoot.cap', body: 'two' })).status).toBe(422);
+    h.github.files[key] = '{not: [a list';
+    expect((await post({ op: 'create', node: 'shoot.cap', body: 'two' })).status).toBe(422);
+    expect(h.github.files[key]).toBe('{not: [a list');
+    h.github.files[key] = before;
+    expect(h.github.commits.length).toBe(commits);
+    // reads are pinned to the head sha we parent on, not the moving branch name
+    const pinned = h.github.head().sha;
+    expect((await post({ op: 'create', node: 'shoot.cap', body: 'three' })).status).toBe(200);
+    expect(h.github.calls).toContain(`getFile comments.yaml@${pinned}`);
+  });
   it('state returns threads from a real-shaped comments.yaml (open and resolved)', async () => {
     const h = harness();
     await h.signup(auth());

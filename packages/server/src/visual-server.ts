@@ -63,8 +63,11 @@ class VisualGitHub implements GitHub {
   }
   async assertInstalled() {}
   async getFile(path: string, ref: string) {
-    const p = this.project(ref);
+    // a bare commit sha (pinned read) means the spec branch of the project last resolved by getRef
+    const pinned = /^[0-9a-f]{40}$/.test(ref);
+    const p = pinned ? this.lastProject : this.project(ref);
     if (!(await this.listProjects()).includes(p)) return null;
+    if (pinned) ref = specBranch(p);
     if (ref === specBranch(p)) {
       if (path === '.specage/config.yaml') return this.cfg(p);
       if (path === `${p}.specage`) return this.commits[this.commits.length - 1];
@@ -79,7 +82,9 @@ class VisualGitHub implements GitHub {
       return stringify(this.s.trail[path]);
     return null;
   }
+  private lastProject = '';
   async getRef(ref: string) {
+    this.lastProject = /^heads\/specages\/([^/]+)\/spec$/.exec(ref)?.[1] ?? this.lastProject;
     return /^heads\/specages\/[^/]+\/spec$/.test(ref) ? sha(this.commits.length - 1) : null;
   }
   async commitSpec(

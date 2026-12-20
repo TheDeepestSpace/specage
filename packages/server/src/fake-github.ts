@@ -46,7 +46,9 @@ export class FakeGitHub implements GitHub {
     const old = this.commits.find((c) => c.sha === ref);
     if (old && path === 'r.specage') return old.spec;
     if (this.created[ref] && path in this.created[ref]) return this.created[ref][path];
-    return this.files[`${ref}:${path}`] ?? null;
+    // files are not versioned per commit: a spec-branch sha reads the branch's current file
+    const key = old ? specBranch('r') : ref;
+    return this.files[`${key}:${path}`] ?? null;
   }
   async getRef(ref: string) {
     if (ref === `heads/${specBranch('r')}`) return this.head().sha;

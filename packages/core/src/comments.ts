@@ -137,3 +137,14 @@ export function pendingThreads(
     return t.state === 'open' && !!last && last.author !== agent;
   });
 }
+
+/** Throw unless `next` keeps every thread id (and every comment) of `prev`: writes are append-only. */
+export function assertAppendOnly(prev: Thread[], next: Thread[]): void {
+  const byId = new Map(next.map((t) => [t.id, t]));
+  for (const t of prev) {
+    const n = byId.get(t.id);
+    if (!n) throw new CommentError(`refusing write: would drop thread ${t.id}`);
+    if (n.comments.length < t.comments.length)
+      throw new CommentError(`refusing write: would drop comments from thread ${t.id}`);
+  }
+}
