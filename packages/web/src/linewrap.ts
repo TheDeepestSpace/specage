@@ -77,7 +77,9 @@ export function wrapLine(line: string, max = WRAP_COLUMN, contIndent?: string): 
 }
 
 /**
- * Re-wrap the statement containing `lineNo` (1-based): joins `\`-continued lines, then wraps.
+ * Re-wrap the statement containing `lineNo` (1-based): joins `\`-continued lines, then wraps. On a
+ * comment line, re-wraps the whole block of consecutive same-indent comment lines (stopping at
+ * blank, non-comment or `#`-only lines).
  * Returns the replaced range and text, or null when nothing changes.
  */
 export function rewrap(
@@ -89,7 +91,18 @@ export function rewrap(
   const cont = (n: number) => / \\$/.test(doc.line(n).text) && !/\\\\$/.test(doc.line(n).text);
   let a = lineNo;
   let b = lineNo;
-  if (!isComment(doc.line(lineNo).text)) {
+  const commentBlock = isComment(doc.line(lineNo).text);
+  if (commentBlock) {
+    // a bare `#` line deliberately separates comments; it is never merged
+    const ind = indentOf(doc.line(lineNo).text);
+    const member = (n: number) => {
+      const t = doc.line(n).text;
+      return isComment(t) && !/^\s*#\s*$/.test(t) && indentOf(t) === ind;
+    };
+    if (!member(lineNo)) return null;
+    while (a > 1 && member(a - 1)) a--;
+    while (b < doc.lines && member(b + 1)) b++;
+  } else {
     while (a > 1 && cont(a - 1)) a--;
     while (b < doc.lines && cont(b)) b++;
   }
@@ -97,7 +110,9 @@ export function rewrap(
   for (let n = a; n <= b; n++) lines.push(doc.line(n).text);
   let joined = lines[0]!;
   for (let i = 1; i < lines.length; i++) {
-    joined = joined.replace(/\s*\\$/, '') + ' ' + lines[i]!.trim();
+    joined = commentBlock
+      ? joined.trimEnd() + ' ' + lines[i]!.trim().replace(/^#\s*/, '')
+      : joined.replace(/\s*\\$/, '') + ' ' + lines[i]!.trim();
   }
   const insert = wrapLine(joined, max).join('\n');
   const from = doc.line(a).from;

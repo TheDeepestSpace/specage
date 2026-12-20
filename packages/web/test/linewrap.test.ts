@@ -149,3 +149,42 @@ describe('wiring', () => {
     expect(vimExt().length).toBe(4);
   });
 });
+
+describe('rewrap comment blocks', () => {
+  const run = (doc: string, line: number, max = WRAP_COLUMN) => {
+    const state = EditorState.create({ doc });
+    const r = rewrap(state, line, max);
+    return r ? doc.slice(0, r.from) + r.insert + doc.slice(r.to) : null;
+  };
+  it('reflows a short block into fewer lines', () => {
+    expect(run('# a b\n# c d\n# e', 2)).toBe('# a b c d e');
+  });
+  it('wraps an over-long block to <= 100 cols', () => {
+    const out = run(`# ${words(30)}\n# ${words(30)}`, 1)!;
+    const ls = out.split('\n');
+    expect(ls.length).toBeGreaterThan(2);
+    for (const l of ls) {
+      expect(l.length).toBeLessThanOrEqual(WRAP_COLUMN);
+      expect(l.startsWith('# ')).toBe(true);
+    }
+    expect(ls.join(' ').replace(/# /g, '').split(' ').length).toBe(60);
+  });
+  it('stops at a blank line', () => {
+    expect(run('# a\n# b\n\n# c\n# d', 1)).toBe('# a b\n\n# c\n# d');
+  });
+  it('stops at #-only lines on both sides', () => {
+    expect(run('# x\n#\n# a\n# b\n#  \n# y', 3)).toBe('# x\n#\n# a b\n#  \n# y');
+  });
+  it('stops at a statement line', () => {
+    expect(run('foo bar\n# a\n# b\nbaz', 2)).toBe('foo bar\n# a b\nbaz');
+  });
+  it('keeps indent and ignores differently indented comments', () => {
+    expect(run('  # a\n  # b\n# c', 1)).toBe('  # a b\n# c');
+  });
+  it('returns null when already wrapped, and on a bare #', () => {
+    const full = `# ${words(14)}`;
+    expect(run(`${full}\n# next`, 1, 60)).not.toBeNull();
+    expect(run('# a b c d', 1)).toBeNull();
+    expect(run('# a\n#\n# b', 2)).toBeNull();
+  });
+});
