@@ -64,6 +64,7 @@ import {
   type Analysis,
 } from './analysis.js';
 import { conflictDialog } from './conflict.js';
+import { renderActivity } from './activity.js';
 import { h, setupBadge, store, warningBanner, type SetupInfo } from './dom.js';
 import grammarSrc from '../../../protocol/GRAMMAR.md?raw';
 import { renderMarkdown } from './markdown.js';
@@ -133,10 +134,12 @@ export async function renderEditor(root: HTMLElement, repo: string) {
           examples = s.examples ?? [];
           view.dispatch({ effects: setState.of(null) });
           paneUpdate();
+          repaintActivity();
         })
         .catch(() => {});
     });
   }
+  let repaintActivity = () => {};
   let baseSha = spec.head_sha;
   let baseText = spec.content;
   let pinned = false;
@@ -684,22 +687,49 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     },
     'GRAMMAR.md',
   );
-  const selectTab = (which: 'spec' | 'grammar') => {
+  const activityEl = h('div', {
+    id: 'activity',
+    class: 'activity-host',
+    role: 'tabpanel',
+    'aria-labelledby': 'tab-activity',
+    hidden: true,
+  });
+  const activityTab = h(
+    'button',
+    { id: 'tab-activity', role: 'tab', 'aria-selected': 'false', 'aria-controls': 'activity' },
+    'Activity',
+  );
+  let activityAll = false;
+  const paintActivity = () => {
+    activityEl.replaceChildren(
+      renderActivity(state.invocations, activityAll, () => {
+        activityAll = true;
+        paintActivity();
+      }),
+    );
+  };
+  repaintActivity = paintActivity;
+  const selectTab = (which: 'spec' | 'grammar' | 'activity') => {
     const spec = which === 'spec';
     specTab.setAttribute('aria-selected', String(spec));
-    grammarTab.setAttribute('aria-selected', String(!spec));
+    grammarTab.setAttribute('aria-selected', String(which === 'grammar'));
+    activityTab.setAttribute('aria-selected', String(which === 'activity'));
     editorEl.hidden = !spec;
-    grammarEl.hidden = spec;
+    grammarEl.hidden = which !== 'grammar';
+    activityEl.hidden = which !== 'activity';
+    if (which === 'activity') paintActivity();
     if (spec) view.focus();
   };
   specTab.addEventListener('click', () => selectTab('spec'));
   grammarTab.addEventListener('click', () => selectTab('grammar'));
+  activityTab.addEventListener('click', () => selectTab('activity'));
   const editorCol = h(
     'div',
     { class: 'editor-col' },
-    h('div', { class: 'tabs', role: 'tablist' }, specTab, grammarTab),
+    h('div', { class: 'tabs', role: 'tablist' }, specTab, grammarTab, activityTab),
     editorEl,
     grammarEl,
+    activityEl,
   );
   const setupSlot = h('span', { class: 'setup-slot' });
   // non-blocking: the badge appears only when auto-merge isn't fully set up (clears on next load once fixed)
