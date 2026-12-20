@@ -13,7 +13,11 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
   codeFolding,
-  foldGutter,
+  foldable,
+  foldEffect,
+  unfoldEffect,
+  foldState,
+  syntaxTree,
   foldService,
   foldKeymap,
   foldedRanges,
@@ -460,20 +464,60 @@ export async function renderEditor(root: HTMLElement, repo: string) {
       return s;
     }
   }
+  // One fold column: scope fold markers take precedence; a line that only
+  // starts an example gets the example toggle in the same column.
+  class ScopeFold extends GutterMarker {
+    constructor(readonly open: boolean) {
+      super();
+    }
+    eq(o: ScopeFold) {
+      return o.open === this.open;
+    }
+    toDOM() {
+      const s = document.createElement('span');
+      s.title = this.open ? 'Fold line' : 'Unfold line';
+      s.textContent = this.open ? '⌄' : '›';
+      return s;
+    }
+  }
+  const scopeFoldAt = (st: EditorState, line: { from: number; to: number }) => {
+    let folded: { from: number; to: number } | null = null;
+    foldedRanges(st).between(line.to, st.doc.length, (f, t) => {
+      if (f === line.to) folded = { from: f, to: t };
+      return false;
+    });
+    if (folded) return { folded: true, range: folded as { from: number; to: number } };
+    const r = foldable(st, line.from, line.to);
+    return r ? { folded: false, range: r } : null;
+  };
+  const exampleAt = (view: EditorView, from: number) => {
+    const ln = view.state.doc.lineAt(from).number;
+    return exampleNodes(view.state).find((e) => e.first === ln);
+  };
   const exampleGutter = gutter({
-    class: 'cm-foldGutter cm-example-gutter',
+    class: 'cm-foldGutter',
     lineMarker(view, line) {
-      const ln = view.state.doc.lineAt(line.from).number;
-      const x = exampleNodes(view.state).find((e) => e.first === ln);
+      const sf = scopeFoldAt(view.state, line);
+      if (sf) return new ScopeFold(!sf.folded);
+      const x = exampleAt(view, line.from);
       return x ? new ExampleFold(x.id, view.state.field(openExamples).has(x.id)) : null;
     },
     lineMarkerChange: (u) =>
       u.docChanged ||
+      u.startState.field(foldState, false) !== u.state.field(foldState, false) ||
+      syntaxTree(u.startState) !== syntaxTree(u.state) ||
       u.transactions.some((t) => t.effects.some((e) => e.is(setState) || e.is(toggleExample))),
+    initialSpacer: () => new ScopeFold(true),
     domEventHandlers: {
       mousedown(view, line) {
-        const ln = view.state.doc.lineAt(line.from).number;
-        const x = exampleNodes(view.state).find((e) => e.first === ln);
+        const sf = scopeFoldAt(view.state, line);
+        if (sf) {
+          view.dispatch({
+            effects: sf.folded ? unfoldEffect.of(sf.range) : foldEffect.of(sf.range),
+          });
+          return true;
+        }
+        const x = exampleAt(view, line.from);
         if (!x) return false;
         view.dispatch({ effects: toggleExample.of(x.id) });
         return true;
@@ -943,7 +987,6 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         statusGutter,
         questionGutter,
         commentGutter,
-        foldGutter(),
         exampleGutter,
         foldBySpec,
         folding,
