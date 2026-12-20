@@ -837,4 +837,80 @@ describe('state sync', () => {
     expect(syncMerged(d, (n) => prs[n] ?? null)).toEqual([]);
     expect(readFileSync(join(d, 'trace.yaml'), 'utf8')).toBe(before);
   });
+
+  describe('Example: lines', () => {
+    const U = 'https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/x/out.txt';
+    const run = (d: string, body: string, fetch = () => 'hello') =>
+      import('../src/sync.js').then(({ syncMerged }) =>
+        syncMerged(
+          d,
+          (n) => (n === 10 ? { merged: true, mergeSha: 'abc123', messages: [body], body } : null),
+          fetch,
+        ),
+      );
+    const read = (d: string) => {
+      const f = join(d, 'examples.yaml');
+      return existsSync(f) ? YAML.parse(readFileSync(f, 'utf8')).examples : [];
+    };
+    it('records a valid line, fetching text; re-run is a no-op', async () => {
+      const d = setup();
+      await run(d, `Spec: a.b@aaaaaaaaaaaa\nExample: a.b x/out.txt text ${U}`);
+      expect(read(d)).toEqual([
+        {
+          id: 'a.b',
+          hash: 'aaaaaaaaaaaa',
+          path: 'x/out.txt',
+          commit: '0123456789abcdef0123456789abcdef01234567',
+          kind: 'text',
+          url: U,
+          text: 'hello',
+        },
+      ]);
+      const before = readFileSync(join(d, 'examples.yaml'), 'utf8');
+      const w = readFileSync(join(d, 'work.yaml'), 'utf8').replace(
+        'state: merged',
+        'state: in_review',
+      );
+      writeFileSync(join(d, 'work.yaml'), w);
+      await run(d, `Spec: a.b@aaaaaaaaaaaa\nExample: a.b x/out.txt text ${U}`);
+      expect(readFileSync(join(d, 'examples.yaml'), 'utf8')).toBe(before);
+    });
+    it('replaces the entry for the same id', async () => {
+      const d = setup();
+      writeFileSync(
+        join(d, 'examples.yaml'),
+        YAML.stringify({
+          examples: [
+            {
+              id: 'a.b',
+              hash: 'ffffffffffff',
+              path: 'o',
+              commit: 'abcdef1',
+              kind: 'image',
+              url: 'https://x/y',
+            },
+          ],
+        }),
+      );
+      await run(d, `Spec: a.b@aaaaaaaaaaaa\nExample: a.b p.png image ${U}`);
+      const ex = read(d);
+      expect(ex).toHaveLength(1);
+      expect(ex[0].hash).toBe('aaaaaaaaaaaa');
+    });
+    it('ignores unpinned URL, unknown id and stale hash', async () => {
+      const d = setup();
+      await run(
+        d,
+        [
+          'Spec: a.b@aaaaaaaaaaaa',
+          'Example: a.b p.png image https://github.com/o/r/blob/main/p.png',
+          'Example: zzz p.png image ' + U,
+        ].join('\n'),
+      );
+      expect(read(d)).toEqual([]);
+      const d2 = setup();
+      await run(d2, `Spec: a.b@bbbbbbbbbbbb\nExample: a.b p.png image ${U}`);
+      expect(read(d2)).toEqual([]);
+    });
+  });
 });

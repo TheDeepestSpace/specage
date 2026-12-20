@@ -442,16 +442,32 @@ export function cmdState(a: Args): number {
     const repo = str(a, 'repo');
     if (!dir || !repo)
       throw new CliError('usage: specage state sync <trail dir> --repo <owner/repo>');
-    const synced = syncMerged(dir, (n) => {
-      const pr = JSON.parse(gh(['api', `repos/${repo}/pulls/${n}`]));
-      if (!pr.merged) return { merged: false, messages: [] };
-      const commits = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/commits`]));
-      return {
-        merged: true,
-        mergeSha: pr.merge_commit_sha ?? undefined,
-        messages: [...commits.map((c: any) => c.commit.message as string), pr.body ?? ''],
-      };
-    });
+    const synced = syncMerged(
+      dir,
+      (n) => {
+        const pr = JSON.parse(gh(['api', `repos/${repo}/pulls/${n}`]));
+        if (!pr.merged) return { merged: false, messages: [] };
+        const commits = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/commits`]));
+        return {
+          merged: true,
+          mergeSha: pr.merge_commit_sha ?? undefined,
+          messages: [...commits.map((c: any) => c.commit.message as string), pr.body ?? ''],
+          body: pr.body ?? '',
+        };
+      },
+      (path, commit) => {
+        try {
+          return gh([
+            'api',
+            '-H',
+            'Accept: application/vnd.github.raw+json',
+            `repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${commit}`,
+          ]);
+        } catch {
+          return null;
+        }
+      },
+    );
     out(
       synced.length
         ? `synced merged PRs: ${synced.map((n) => `#${n}`).join(' ')}`

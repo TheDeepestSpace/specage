@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
-import { parseYaml } from '@specage/core';
+import { ExampleArtifactSchema, parseExamples, parseYaml } from '@specage/core';
 
 export interface MergedPr {
   merged: boolean;
@@ -9,9 +9,54 @@ export interface MergedPr {
   mergeSha?: string;
   /** full commit messages of the PR (plus its body; `Spec:` lines are read from both) */
   messages: string[];
+  /** the PR body alone; `Example:` lines are read from it (falls back to `messages`) */
+  body?: string;
 }
 
+/** Reads a repo file at a commit; null when unavailable. */
+export type FetchText = (path: string, commit: string) => string | null;
+
 const TRAILER = /^Spec:\s*([a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*)@([0-9a-f]{12})\s*$/;
+
+const EXAMPLE = /^Example:\s+(\S+)\s+(\S+)\s+(text|image|gif)\s+(https:\/\/\S+)\s*$/;
+const PIN =
+  /^https:\/\/(?:github\.com\/[^/]+\/[^/]+\/(?:blob|raw)|raw\.githubusercontent\.com\/[^/]+\/[^/]+)\/([0-9a-f]{7,40})\//;
+
+/**
+ * Records the PR's `Example: <id> <path> <kind> <url>` lines for claims in `hit` (id and hash from
+ * the work item's claim) into `examples.yaml`; one entry per id.
+ */
+function recordExamples(
+  dir: string,
+  pr: MergedPr,
+  hit: [string, any][],
+  fetchText?: FetchText,
+): void {
+  const file = join(dir, 'examples.yaml');
+  const claims = new Map(hit.map(([id, c]) => [id, c.hash as string]));
+  let examples = parseExamples(existsSync(file) ? readFileSync(file, 'utf8') : null).examples;
+  const before = YAML.stringify({ examples });
+  for (const m of pr.body !== undefined ? [pr.body] : pr.messages)
+    for (const l of m.split('\n')) {
+      const e = EXAMPLE.exec(l);
+      const hash = e && claims.get(e[1]);
+      const commit = e && PIN.exec(e[4])?.[1];
+      if (!e || !hash || !commit) continue;
+      const text = e[3] === 'text' ? fetchText?.(e[2], commit) : null;
+      const r = ExampleArtifactSchema.safeParse({
+        id: e[1],
+        hash,
+        path: e[2],
+        commit,
+        kind: e[3],
+        url: e[4],
+        ...(text != null ? { text } : {}),
+      });
+      if (r.success) examples = [...examples.filter((x) => x.id !== r.data.id), r.data];
+    }
+  const after = YAML.stringify({ examples });
+  if (after !== before) writeFileSync(file, after);
+}
 
 /**
  * Deterministic merge sync for `<dir>` (a trail checkout): every work item with a `pr` that is not
@@ -19,7 +64,11 @@ const TRAILER = /^Spec:\s*([a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*)@([0-9a-f]{12
  * `done`, the item set to `merged`, the traces `implemented`, and `pr` evidence pinned to the merge
  * commit. Stale-hash trailers change nothing. Idempotent. Returns the PR numbers that were synced.
  */
-export function syncMerged(dir: string, getPr: (n: number) => MergedPr | null): number[] {
+export function syncMerged(
+  dir: string,
+  getPr: (n: number) => MergedPr | null,
+  fetchText?: FetchText,
+): number[] {
   const workFile = join(dir, 'work.yaml');
   if (!existsSync(workFile)) return [];
   const work = parseYaml(readFileSync(workFile, 'utf8')) as { items?: any[] } | undefined;
@@ -40,6 +89,7 @@ export function syncMerged(dir: string, getPr: (n: number) => MergedPr | null): 
       }
     const hit = Object.entries<any>(it.claims ?? {}).filter(([id, c]) => have.get(id) === c.hash);
     if (!hit.length) continue;
+    recordExamples(dir, pr, hit, fetchText);
     for (const [id, c] of hit) {
       c.status = 'done';
       const node = trace?.nodes?.[id];
