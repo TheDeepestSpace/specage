@@ -260,10 +260,11 @@ pre {
     animation: none;
   }
 }
-.st-implemented,
+.st-implemented {
+  background: var(--c-implemented);
+}
 .st-verified {
-  /* implemented statements carry no state colour */
-  background: transparent;
+  background: var(--c-verified);
 }
 .st-stale {
   background: var(--c-stale);

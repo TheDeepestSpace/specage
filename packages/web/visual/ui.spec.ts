@@ -483,8 +483,8 @@ test('code panel: statements in each state (implemented, in progress, planned, u
   await expect(page.locator('.cm-content')).toContainText('Untracked statement');
   for (const st of ['implemented', 'in_progress', 'planned', 'unknown'])
     await expect(page.locator(`.dot[data-status="${st}"]:visible`)).not.toHaveCount(0);
-  // implemented: no state colour on dot or line
-  await expect(page.locator('.dot[data-status="implemented"]').first()).toHaveCSS(
+  // implemented: green dot, no line tint
+  await expect(page.locator('.dot[data-status="implemented"]').first()).not.toHaveCSS(
     'background-color',
     'rgba(0, 0, 0, 0)',
   );
