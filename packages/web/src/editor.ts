@@ -47,6 +47,7 @@ import {
   lint,
   parse,
   type ExampleArtifact,
+  type SpecNode,
   type State,
   type Thread,
 } from '@specage/core/browser';
@@ -74,7 +75,7 @@ import { renderPane } from './tracepane.js';
 import { badges } from './traces.js';
 import { openImpModal, openPrfModal } from './tracemodal.js';
 import { openCount } from './threads.js';
-import { exampleDropdown } from './examples.js';
+import { exampleBox } from './examples.js';
 import { aggregateText } from './viewer.js';
 
 const VIM_KEY = 'editor-vim';
@@ -369,7 +370,21 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     { decorations: (p) => p.decorations },
   );
 
-  // closed-by-default dropdown under each `!example` statement, showing its submitted artifact
+  // `!example` fold: icon in the fold gutter on the statement's first line, closed by default;
+  // opening shows the submitted artifact in a block under the statement
+  const toggleExample = StateEffect.define<string>();
+  const openExamples = StateField.define<ReadonlySet<string>>({
+    create: () => new Set(),
+    update(set, tr) {
+      for (const e of tr.effects)
+        if (e.is(toggleExample)) {
+          const next = new Set(set);
+          if (!next.delete(e.value)) next.add(e.value);
+          set = next;
+        }
+      return set;
+    },
+  });
   class ExampleWidget extends WidgetType {
     constructor(
       readonly art: ExampleArtifact | undefined,
@@ -381,27 +396,39 @@ export async function renderEditor(root: HTMLElement, repo: string) {
       return JSON.stringify(o.art) === JSON.stringify(this.art) && o.hash === this.hash;
     }
     toDOM() {
-      return exampleDropdown(this.art, this.hash);
+      return exampleBox(this.art, this.hash);
     }
     ignoreEvent() {
       return true;
     }
   }
-  const buildExamples = (st: EditorState): DecorationSet => {
-    const doc = st.doc;
+  const exampleNodes = (st: EditorState) => {
     const an = st.field(analysisField);
+    const first = new Map<SpecNode, number>();
+    for (const [ln, n] of statementLines(an)) first.set(n, Math.min(first.get(n) ?? Infinity, ln));
     const last = statementLastLines(an);
+    const out: { id: string; hash: string; first: number; last: number }[] = [];
+    for (const [n, f] of first) {
+      const l = last.get(n) ?? f;
+      if (n.marker?.name === 'example' && n.id && l <= st.doc.lines)
+        out.push({ id: n.id, hash: n.hash, first: f, last: l });
+    }
+    return out;
+  };
+  const buildExamples = (st: EditorState): DecorationSet => {
+    const open = st.field(openExamples);
     const out: Range<Decoration>[] = [];
-    for (const [n, ln] of last) {
-      if (n.marker?.name !== 'example' || !n.id || ln > doc.lines) continue;
+    for (const x of exampleNodes(st)) {
+      if (!open.has(x.id)) continue;
       out.push(
         Decoration.widget({
           widget: new ExampleWidget(
-            examples.find((e) => e.id === n.id),
-            n.hash,
+            examples.find((e) => e.id === x.id),
+            x.hash,
           ),
-          side: 1, // inline, so the toggle shares the statement's line
-        }).range(doc.line(ln).to),
+          block: true,
+          side: 1,
+        }).range(st.doc.line(x.last).to),
       );
     }
     return Decoration.set(out, true);
@@ -409,8 +436,49 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   const exampleField = StateField.define<DecorationSet>({
     create: buildExamples,
     update: (deco, tr) =>
-      tr.docChanged || tr.effects.some((e) => e.is(setState)) ? buildExamples(tr.state) : deco,
+      tr.docChanged || tr.effects.some((e) => e.is(setState) || e.is(toggleExample))
+        ? buildExamples(tr.state)
+        : deco,
     provide: (f) => EditorView.decorations.from(f),
+  });
+  class ExampleFold extends GutterMarker {
+    constructor(
+      readonly id: string,
+      readonly open: boolean,
+    ) {
+      super();
+    }
+    eq(o: ExampleFold) {
+      return o.id === this.id && o.open === this.open;
+    }
+    toDOM() {
+      const s = document.createElement('span');
+      s.className = 'cm-example-fold';
+      s.dataset.example = this.id;
+      s.title = this.open ? 'Hide example artifact' : 'Show example artifact';
+      s.textContent = this.open ? '⌄' : '›';
+      return s;
+    }
+  }
+  const exampleGutter = gutter({
+    class: 'cm-foldGutter cm-example-gutter',
+    lineMarker(view, line) {
+      const ln = view.state.doc.lineAt(line.from).number;
+      const x = exampleNodes(view.state).find((e) => e.first === ln);
+      return x ? new ExampleFold(x.id, view.state.field(openExamples).has(x.id)) : null;
+    },
+    lineMarkerChange: (u) =>
+      u.docChanged ||
+      u.transactions.some((t) => t.effects.some((e) => e.is(setState) || e.is(toggleExample))),
+    domEventHandlers: {
+      mousedown(view, line) {
+        const ln = view.state.doc.lineAt(line.from).number;
+        const x = exampleNodes(view.state).find((e) => e.first === ln);
+        if (!x) return false;
+        view.dispatch({ effects: toggleExample.of(x.id) });
+        return true;
+      },
+    },
   });
 
   const foldBySpec = foldService.of((st, from, to) => {
@@ -868,12 +936,14 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         analysisField,
         lineNumbers(),
         lineTint,
+        openExamples,
         exampleField,
         traceBadges,
         statusGutter,
         questionGutter,
         commentGutter,
         foldGutter(),
+        exampleGutter,
         foldBySpec,
         folding,
         history(),

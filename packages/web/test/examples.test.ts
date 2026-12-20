@@ -15,7 +15,7 @@ const base = {
 const art = (kind: ExampleArtifact['kind'], extra = {}): ExampleArtifact =>
   ({ ...base, kind, ...extra }) as ExampleArtifact;
 
-describe('example dropdown model', () => {
+describe('example fold model', () => {
   it('is closed by default, also with no artifact', () => {
     expect(exampleModel(undefined, base.hash)).toMatchObject({ open: false, render: 'none' });
     expect(exampleModel(art('text', { text: 'hi' }), base.hash).open).toBe(false);
@@ -61,19 +61,32 @@ describe('example dropdown model', () => {
   });
 });
 
-describe('example dropdown styling', () => {
+describe('example fold styling', () => {
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
   const rule = (sel: string) =>
     css.match(new RegExp(`${sel.replace(/[.>]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
-  it('is inline with the statement line', () => {
-    expect(rule('details.example')).toMatch(/display:\s*inline-block/);
-  });
   it('boxes the artifact with rounded borders', () => {
-    const r = rule('details.example .example-box');
+    const r = rule('div.example .example-box');
     expect(r).toMatch(/border:\s*1px solid/);
     expect(r).toMatch(/border-radius:\s*[1-9]/);
   });
   it('rounds images', () => {
-    expect(rule('details.example img')).toMatch(/border-radius:\s*[1-9]/);
+    expect(rule('div.example img')).toMatch(/border-radius:\s*[1-9]/);
+  });
+});
+
+describe('example fold wiring', () => {
+  const src = readFileSync(new URL('../src/editor.ts', import.meta.url), 'utf8');
+  it('uses a gutter marker on the statement first line, no inline details', () => {
+    expect(src).toMatch(/first: f/);
+    expect(src).toMatch(
+      /lineAt\(line\.from\)\.number;\s*const x = exampleNodes\(view\.state\)\.find\(\(e\) => e\.first === ln\)/,
+    );
+    expect(src).not.toMatch(/<details|'details'/);
+  });
+  it('starts closed: open set is empty on creation', () => {
+    expect(src).toMatch(
+      /StateField\.define<ReadonlySet<string>>\(\{\s*create: \(\) => new Set\(\)/,
+    );
   });
 });

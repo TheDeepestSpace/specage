@@ -2,7 +2,7 @@ import type { ExampleArtifact } from '@specage/core/browser';
 import { h, safeUrl } from './dom.js';
 
 export interface ExampleModel {
-  /** always false: the dropdown starts closed */
+  /** always false: the fold starts closed */
   open: false;
   summary: string;
   /** how the artifact is shown: code block, still image, playing gif, or nothing yet */
@@ -22,7 +22,7 @@ function rawSrc(url: string | undefined): string | undefined {
   return url?.replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\//, '$1/raw/');
 }
 
-/** What the dropdown under an `!example` line shows. `hash` is the statement's current hash. */
+/** What the fold under an `!example` line shows. `hash` is the statement's current hash. */
 export function exampleModel(a: ExampleArtifact | undefined, hash: string): ExampleModel {
   if (!a) return { open: false, summary: 'example', render: 'none', stale: false };
   const href = safeUrl(a.url) ?? undefined;
@@ -38,13 +38,12 @@ export function exampleModel(a: ExampleArtifact | undefined, hash: string): Exam
   };
 }
 
-/** Closed-by-default dropdown for an `!example` line. */
-export function exampleDropdown(a: ExampleArtifact | undefined, hash: string): HTMLElement {
+/** Artifact box shown under an `!example` statement while its fold is open. */
+export function exampleBox(a: ExampleArtifact | undefined, hash: string): HTMLElement {
   const m = exampleModel(a, hash);
   return h(
-    'details',
+    'div',
     { class: 'example' },
-    h('summary', {}, m.summary),
     h(
       'div',
       { class: 'example-box' },

@@ -435,7 +435,7 @@ test('questions: top-level question can be withdrawn from the panel', async () =
   await shot('questions-top-level-answered');
 });
 
-test('editor: !example toggle shares the statement row; opened box and img are rounded', async () => {
+test('editor: !example fold icon in the gutter, closed by default; opened box and img are rounded', async () => {
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#4c8bf5"/><text x="20" y="65" fill="white" font-size="22">HUD screenshot</text></svg>';
   await page.route('**/raw/**', (r) => r.fulfill({ contentType: 'image/svg+xml', body: svg }));
@@ -460,16 +460,13 @@ test('editor: !example toggle shares the statement row; opened box and img are r
   await page.keyboard.press('Control+End');
   await page.keyboard.press('Enter');
   await page.keyboard.type('!example: a screenshot of the HUD @ex.shot;');
-  const summary = page.locator('details.example > summary');
-  await expect(summary).toBeVisible();
-  const line = page.locator('.cm-line', { hasText: '!example: a screenshot' });
-  const [s, l] = [await summary.boundingBox(), await line.boundingBox()];
-  // same row: the summary's vertical extent overlaps the line's and tops are close
-  expect(Math.abs(s!.y - l!.y)).toBeLessThan(l!.height);
-  expect(s!.y + s!.height).toBeLessThanOrEqual(l!.y + l!.height + 2);
-  await summary.click();
-  const box = page.locator('details.example .example-box');
-  const img = page.locator('details.example img');
+  const fold = page.locator('.cm-example-fold');
+  await expect(fold).toBeVisible();
+  await expect(page.locator('div.example')).toHaveCount(0); // closed by default
+  await page.screenshot({ path: '/tmp/specage-e2e/example-closed.png' });
+  await fold.click();
+  const box = page.locator('div.example .example-box');
+  const img = page.locator('div.example img');
   await expect(img).toBeVisible();
   for (const el of [box, img]) {
     const r = await el.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
