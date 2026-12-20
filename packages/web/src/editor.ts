@@ -397,8 +397,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
             examples.find((e) => e.id === n.id),
             n.hash,
           ),
-          block: true,
-          side: 1,
+          side: 1, // inline, so the toggle shares the statement's line
         }).range(doc.line(ln).to),
       );
     }

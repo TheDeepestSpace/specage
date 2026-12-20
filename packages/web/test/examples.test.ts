@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ExampleArtifact } from '@specage/core/browser';
 import { exampleModel } from '../src/examples.js';
@@ -57,5 +58,22 @@ describe('example dropdown model', () => {
     expect(
       exampleModel(art('image', { url: 'https://evil.example/x.png' }), base.hash).src,
     ).toBeUndefined();
+  });
+});
+
+describe('example dropdown styling', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  const rule = (sel: string) =>
+    css.match(new RegExp(`${sel.replace(/[.>]/g, '\\$&')} \\{([^}]*)\\}`))?.[1] ?? '';
+  it('is inline with the statement line', () => {
+    expect(rule('details.example')).toMatch(/display:\s*inline-block/);
+  });
+  it('boxes the artifact with rounded borders', () => {
+    const r = rule('details.example .example-box');
+    expect(r).toMatch(/border:\s*1px solid/);
+    expect(r).toMatch(/border-radius:\s*[1-9]/);
+  });
+  it('rounds images', () => {
+    expect(rule('details.example img')).toMatch(/border-radius:\s*[1-9]/);
   });
 });
