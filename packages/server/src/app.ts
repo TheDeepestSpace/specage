@@ -25,6 +25,7 @@ import {
   CommentError,
   flatten,
   buildPlannerDispatch,
+  resolvePlannerAgent,
   changedNodeIds,
   upsertInvocation,
   parseYaml,
@@ -766,6 +767,12 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
           `planner check-in ${owner}/${project} ${invocation}: ${(e as Error).message}`,
         );
       }
+      let agent: { backend?: string; model?: string } = {};
+      try {
+        agent = resolvePlannerAgent(parse((await github.getFile(cfg.spec_file, after)) ?? ''));
+      } catch {
+        /* unreadable spec: fall back to config */
+      }
       const dispatch = buildPlannerDispatch({
         repo: cfg.repo ?? `${owner}/${project}`,
         data_repo: cfg.data_repo ?? env.dataRepo,
@@ -774,7 +781,8 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
         project,
         before,
         after,
-        backend: cfg.intern.backend,
+        backend: agent.backend ?? cfg.intern.backend,
+        ...(agent.model ? { model: agent.model } : {}),
         invocation,
       });
       await github.dispatchAgent(cfg.intern.repo, cfg.intern.workflow, dispatch);

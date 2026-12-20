@@ -45,18 +45,22 @@ export function exampleDropdown(a: ExampleArtifact | undefined, hash: string): H
     'details',
     { class: 'example' },
     h('summary', {}, m.summary),
-    m.render === 'none' ? h('p', { class: 'note' }, 'No artifact submitted yet.') : null,
-    m.render === 'text' ? h('pre', { class: 'example-text' }, m.text) : null,
-    m.src ? h('img', { class: `example-${m.render}`, src: m.src, alt: a?.path }) : null,
-    m.href
-      ? h(
-          'a',
-          { class: 'example-url', href: m.href, target: '_blank', rel: 'noopener noreferrer' },
-          m.label,
-        )
-      : null,
-    m.stale
-      ? h('p', { class: 'note example-stale' }, 'Made for an earlier wording of this line.')
-      : null,
+    h(
+      'div',
+      { class: 'example-box' },
+      m.render === 'none' ? h('p', { class: 'note' }, 'No artifact submitted yet.') : null,
+      m.render === 'text' ? h('pre', { class: 'example-text' }, m.text) : null,
+      m.src ? h('img', { class: `example-${m.render}`, src: m.src, alt: a?.path }) : null,
+      m.href
+        ? h(
+            'a',
+            { class: 'example-url', href: m.href, target: '_blank', rel: 'noopener noreferrer' },
+            m.label,
+          )
+        : null,
+      m.stale
+        ? h('p', { class: 'note example-stale' }, 'Made for an earlier wording of this line.')
+        : null,
+    ),
   );
 }

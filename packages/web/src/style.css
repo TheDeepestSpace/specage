@@ -873,14 +873,56 @@ dialog.trace-modal {
 }
 
 details.example {
-  margin: 2px 0 6px 3.5rem;
+  display: inline-block;
+  vertical-align: top;
+  margin: 0 0 0 0.75em;
   font-size: 0.85em;
+  white-space: normal;
+}
+details.example > summary {
+  display: inline-block;
+  cursor: pointer;
+  color: var(--mut);
+}
+details.example .example-box {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  overflow: hidden;
 }
 details.example img {
   max-width: 100%;
   display: block;
+  border-radius: 8px;
+  overflow: hidden;
 }
 details.example pre {
   overflow: auto;
   margin: 4px 0;
+}
+
+.activity-host {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem 1rem 2rem;
+}
+.act-graph {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.act-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.act-card {
+  white-space: nowrap;
 }

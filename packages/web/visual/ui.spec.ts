@@ -501,3 +501,60 @@ test('code panel: statements in each state (implemented, in progress, planned, u
       animations: 'disabled',
     });
 });
+
+test('activity tab: graphs of dispatch runs, 10 by default', async ({ page }) => {
+  const run = 'https://github.com/acme/tbgwaf/actions/runs/';
+  const items: unknown[] = [];
+  for (let n = 0; n < 12; n++) {
+    const p = `p${n}`;
+    const t = (m: number) => `2026-12-01T10:${String(n).padStart(2, '0')}:${m}0Z`;
+    items.push({
+      id: p,
+      kind: 'planner',
+      status: 'success',
+      nodes: [`n${n}`],
+      started: t(1),
+      finished: t(2),
+      run_url: run + n,
+    });
+    items.push({
+      id: `w${n}a`,
+      kind: 'worker',
+      status: n === 11 ? 'in_progress' : 'success',
+      nodes: [`n${n}`],
+      parent: p,
+      started: t(3),
+      run_url: run + n + '1',
+    });
+    items.push({
+      id: `w${n}b`,
+      kind: 'worker',
+      status: 'queued',
+      nodes: [`n${n}`],
+      parent: p,
+      started: t(4),
+    });
+    items.push({
+      id: `r${n}`,
+      kind: 'reviewer',
+      status: 'success',
+      nodes: [`n${n}`],
+      parent: `w${n}a`,
+      started: t(5),
+      finished: t(6),
+    });
+  }
+  await useBackend(page, { trail: { 'invocations.yaml': { items } } });
+  await page.goto('/r/acme/tbgwaf');
+  await page.locator('#tab-activity').click();
+  await expect(page.locator('.act-graph')).toHaveCount(10);
+  // newest activity first; root on the left, siblings stacked in one column
+  await expect(page.locator('.act-graph').first()).toHaveAttribute('data-root', 'p11');
+  const g = page.locator('.act-graph').first();
+  await expect(g.locator('.act-col')).toHaveCount(3);
+  await expect(g.locator('.act-col').nth(1).locator('.act-card')).toHaveCount(2);
+  await expect(g.locator('.act-card a').first()).toHaveAttribute('href', run + '11');
+  await expect(g.locator('[data-invocation="w11a"]')).toContainText('running');
+  await page.locator('.act-more').click();
+  await expect(page.locator('.act-graph')).toHaveCount(12);
+});
