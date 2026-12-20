@@ -118,3 +118,27 @@ describe('resolvePlannerAgent', () => {
     expect(resolvePlannerAgent(parse('a; b;'))).toEqual({});
   });
 });
+
+describe('hyphenated variable names', () => {
+  it('declares and resolves my-var', () => {
+    const s = parse('@my-var=foo;\nuses $my-var;');
+    expect(s.roots[0].variable).toBe('my-var');
+    expect(byText('@my-var=foo;\nuses $my-var;', 'uses').varRefs).toEqual(['my-var']);
+    expect(lint(s).filter((d) => d.code === 'E007')).toEqual([]);
+  });
+  it('dotted namespacing with hyphens', () => {
+    const src = '@a-b.c-d=foo;\nuses $a-b.c-d;';
+    expect(parse(src).roots[0].variable).toBe('a-b.c-d');
+    expect(byText(src, 'uses').varRefs).toEqual(['a-b.c-d']);
+  });
+  it.each(['@-a=x;', '@a-=x;', '@a--b=x;'])('%s is not a declaration', (src) => {
+    expect(parse(src).roots[0].variable).toBeUndefined();
+  });
+  it('malformed hyphen refs do not resolve as hyphenated', () => {
+    expect(byText('@v=x; u $-v;', 'u').varRefs ?? []).toEqual([]);
+    expect(byText('@v=x; u $v--w;', 'u').varRefs ?? []).toEqual([]);
+  });
+  it('trailing hyphen is not swallowed', () => {
+    expect(byText('@v=x; u $v-;', 'u').varRefs).toEqual(['v']);
+  });
+});
