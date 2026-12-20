@@ -35,6 +35,7 @@ text      = [ marker ] , prose ;
 `$id` inside a statement's text references another statement by ID: `frontend @fe;` and `$fe is hosted on GH Pages @infra;`.
 
 - A reference is `$` followed by an ID (`/[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*/`), not preceded by a word character or `$`. `$5` and `$Home` are plain text.
+- Variable names (`@name=` declarations and `$name` refs) are alphanumeric segments joined by single hyphens, optionally dotted: `my-var`, `a-b.c-d`. A hyphen must sit between alphanumerics (`@-a=`, `@a-=`, `@a--b=` are not declarations); a trailing `-` after a ref is not part of the name.
 - References resolve against explicit IDs only. Derived names are unstable, so don't reference them.
 - References are part of the prose (they are hashed) and form a dependency graph. When a referenced statement changes, is removed, renamed, split or merged, everything that references it, directly or transitively, is reported as a stale dependent (`stale_dependents` in the diff) for the agent to re-evaluate.
 - An unresolved reference (neither a variable in scope nor an explicit ID) is an error (E007); self-references are warnings (W108).

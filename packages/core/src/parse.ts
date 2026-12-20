@@ -172,9 +172,10 @@ class Parser {
   private parseStatement(parent: SpecNode | null, depth: number): SpecNode | null {
     // variable declaration: `@name=` (spaces allowed before `=`) immediately followed by the statement
     let variable: string | undefined;
-    const decl = /^@([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)[ \t]*=/.exec(
-      this.src.slice(this.pos, this.pos + 256),
-    );
+    const decl =
+      /^@([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)*)[ \t]*=/.exec(
+        this.src.slice(this.pos, this.pos + 256),
+      );
     if (decl) {
       variable = decl[1];
       for (let i = 0; i < decl[0].length; i++) this.next();
@@ -284,7 +285,8 @@ export function computeSubtreeHashes(n: SpecNode): void {
 }
 
 /** `$name` candidate for a variable reference. */
-const VAR_REF_RE = /(?<![\w$])\$([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)(?![\w-])/g;
+const VAR_REF_RE =
+  /(?<![\w$])\$([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?:\.[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)*)(?!\w|-[\w-])/g;
 
 /**
  * Resolve `$name` references against variables in scope. A variable declared
