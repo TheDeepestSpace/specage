@@ -105,3 +105,16 @@ describe('variables', () => {
     });
   });
 });
+
+import { resolvePlannerAgent } from '../src/index.js';
+describe('resolvePlannerAgent', () => {
+  it('reads @backend/@model from the planner agent block', () => {
+    const s = parse(
+      'x { planner agent { @backend = claude; @model = claude-opus-5-5; is dispatched; }; };',
+    );
+    expect(resolvePlannerAgent(s)).toEqual({ backend: 'claude', model: 'claude-opus-5-5' });
+  });
+  it('empty when absent', () => {
+    expect(resolvePlannerAgent(parse('a; b;'))).toEqual({});
+  });
+});
