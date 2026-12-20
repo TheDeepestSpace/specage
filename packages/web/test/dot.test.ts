@@ -35,10 +35,12 @@ describe('dot colour mapping', () => {
   it('class carries st-<status>', () => expect(dotClass('planned', false)).toBe('dot st-planned'));
 });
 
-describe('implemented has no state colour', () => {
+describe('implemented is green, line untinted', () => {
   const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
-  it('dot is transparent', () =>
-    expect(css).toMatch(/\.st-implemented,\s*\.st-verified \{[^}]*background: transparent/));
+  it('dot is green', () => {
+    expect(css).toMatch(/\.st-implemented \{\s*background: var\(--c-implemented\)/);
+    expect(css).toMatch(/\.st-verified \{\s*background: var\(--c-verified\)/);
+  });
   it('line tint is transparent', () =>
     expect(css).toMatch(
       /st-line-implemented,\s*\.cm-editor \.cm-line\.st-line-verified \{\s*--stmt-c: transparent/,
