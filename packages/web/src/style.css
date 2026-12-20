@@ -918,19 +918,12 @@ dialog.trace-modal {
   border-left-color: #cf222e;
 }
 
-details.example {
-  display: inline-block;
-  vertical-align: top;
-  margin: 0 0 0 0.75em;
+div.example {
+  margin: 2px 0 4px 1.5em;
   font-size: 0.85em;
   white-space: normal;
 }
-details.example > summary {
-  display: inline-block;
-  cursor: pointer;
-  color: var(--mut);
-}
-details.example .example-box {
+div.example .example-box {
   margin: 4px 0 6px;
   padding: 6px 8px;
   border: 1px solid var(--line);
@@ -939,15 +932,20 @@ details.example .example-box {
   color: var(--fg);
   overflow: hidden;
 }
-details.example img {
+div.example img {
   max-width: 100%;
   display: block;
   border-radius: 8px;
   overflow: hidden;
 }
-details.example pre {
+div.example pre {
   overflow: auto;
   margin: 4px 0;
+}
+.cm-example-fold {
+  cursor: pointer;
+  color: var(--mut);
+  padding: 0 4px;
 }
 
 .activity-host {
