@@ -426,6 +426,8 @@ test('editor: qqq re-wraps a long statement (vim normal mode)', async ({ page },
   const text = () => page.locator('.cm-content').innerText();
   const before = await text();
   expect(before.split('\n').some((l) => l.length > 100)).toBe(true);
+  const warn = page.locator('.cm-lint-marker-warning');
+  await expect(warn).toHaveCount(1);
   await shot('1-before');
   await page.keyboard.type('qq');
   await shot('2-qq');
@@ -437,6 +439,7 @@ test('editor: qqq re-wraps a long statement (vim normal mode)', async ({ page },
   expect(after.join(' ').replace(/ \\\s+/g, ' ')).toContain(
     'until the magazine is empty @shoot.burst;',
   );
+  await expect(warn).toHaveCount(0);
   await shot('3-after');
 });
 
