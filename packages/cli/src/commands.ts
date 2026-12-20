@@ -11,6 +11,7 @@ import {
   orphanedQuestions,
   reanchorQuestions,
   undispatchedItems,
+  todoIds,
   type OutboxEntry,
   parseYaml,
   dispatchBlocked,
@@ -535,6 +536,13 @@ export function cmdOutbox(a: Args): number {
     throw new CliError(`--repo equals the data repo (${dataRepo}); refusing to dispatch there`);
   const b = range?.split('..')[1];
   let failed = 0;
+  // `!todo` leaves are planned, never dispatched: hold implement entries that claim one
+  const specRef = str(a, 'spec');
+  const todo = specRef
+    ? todoIds(
+        loadSpecRef(specRef, { specFile: str(a, 'spec-file'), cwd: str(a, 'cwd') ?? '.', project }),
+      )
+    : new Set<string>();
   // unresolved planner questions hold back the issue they gate; the entry stays queued (no fired mark)
   const questions = loadQuestions(unfired ? undefined : b, cwd);
   // --unfired: every outbox/*.json in the working tree without a `fired` mark (idempotent; marks are written back)
@@ -552,6 +560,10 @@ export function cmdOutbox(a: Args): number {
       continue;
     }
     const implement = entry.kind === 'implement';
+    if (implement && entry.spec_ids.some((s) => todo.has(s.split('@')[0]))) {
+      out(`held ${entry.id} -> #${entry.target}: claims a !todo leaf`);
+      continue;
+    }
     try {
       const invocation = `inv-${randomUUID().slice(0, 8)}`;
       const dispatch = buildDispatch({

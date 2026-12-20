@@ -29,7 +29,7 @@ const HELP = `specage <command>
   threads pending <trail dir> --spec-dir <spec checkout> [--json]   (open threads awaiting an agent reply)
   plan undispatched <trail dir> --spec <file|ref> [--write]   (enqueue implement entries for filed, never-dispatched issues)
   cursor [--tag <dispatch tag>] [--project <name>]
-  outbox fire (--range <a>..<b> | --unfired --cwd <trail checkout>) --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> [--specage-repo <o/r>] [--dry-run]
+  outbox fire (--range <a>..<b> | --unfired --cwd <trail checkout>) --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> [--specage-repo <o/r>] [--spec <file|ref>] [--dry-run]
   invocation --id <id> --status <queued|in_progress|success|failure> [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <trail checkout>]
   callback --status <s> --context <json> [--pr <n>] [--issue <n>] [--state-dir <trail checkout>] [--intern <o/r> --specage-repo <o/r> --data-repo <o/r>] [--dry-run]
   render --spec <file> --state <dir> --out <dir>

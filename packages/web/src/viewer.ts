@@ -46,6 +46,7 @@ const MARKER_LABEL: Record<string, string> = {
   invariant: 'invariant',
   proof: 'proof',
   example: 'example',
+  todo: 'todo',
   question: 'question',
   later: 'later',
 };
@@ -63,7 +64,7 @@ export function markerBadge(n: NodeView): HTMLElement | null {
 /** Text with the leading marker stripped (the badge shows it instead). */
 export function bodyText(n: NodeView): string {
   if (!n.marker || n.marker.unknown) return n.text;
-  return n.text.replace(/^(!example|!\w+(\s+\w+)?:|\?|>later:)\s*/, '');
+  return n.text.replace(/^(!example|!todo|!\w+(\s+\w+)?:|\?|>later:)\s*/, '');
 }
 
 export function renderViewer(root: HTMLElement, data: SpecData) {

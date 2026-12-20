@@ -1,7 +1,7 @@
 import type { Diagnostic, Marker, Spec, SpecNode } from './model.js';
 import { normalize, sha12 } from './hash.js';
 
-export const MARKERS = ['constraint', 'impl', 'invariant', 'proof', 'example'] as const;
+export const MARKERS = ['constraint', 'impl', 'invariant', 'proof', 'example', 'todo'] as const;
 export const PROOF_KINDS = ['video', 'screenshot', 'demo', 'snippet', 'transcript', 'walkthrough'];
 /** `$id` cross-reference inside statement text. */
 export const REF_RE = /(?<![\w$])\$([a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*)/g;
@@ -23,6 +23,7 @@ export function detectMarker(text: string): Marker | null {
   if (text.startsWith('?')) return { name: 'question' };
   if (text.startsWith('>later:')) return { name: 'later' };
   if (/^!example(?=\s|$)/.test(text)) return { name: 'example' };
+  if (/^!todo(?=\s|$)/.test(text)) return { name: 'todo' };
   const m = /^!([A-Za-z][\w-]*)(?:\s+([A-Za-z][\w-]*))?\s*:/.exec(text);
   if (m) {
     const name = m[1];

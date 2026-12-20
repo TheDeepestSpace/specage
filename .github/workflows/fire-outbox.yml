@@ -63,7 +63,8 @@ jobs:
           set -euo pipefail
           node packages/cli/dist/bin.js outbox fire --unfired --cwd "$RUNNER_TEMP/trail" \
             --repo "$REPO" --project "$PROJECT" --data-repo "$DATA_REPO" \
-            --intern "$INTERN_REPO" --specage-repo "$GITHUB_REPOSITORY"
+            --intern "$INTERN_REPO" --specage-repo "$GITHUB_REPOSITORY" \
+            --spec "origin/specages/$PROJECT/spec"
       - name: Commit fired marks
         env: {GH_TOKEN: '${{ steps.app.outputs.token }}'}
         run: |

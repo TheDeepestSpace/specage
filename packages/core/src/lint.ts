@@ -59,6 +59,8 @@ export function lint(spec: Spec, state?: LintState): Diagnostic[] {
     } else if (n.marker && !n.marker.unknown) {
       push('W106', 'warn', 'marker on a block is ignored in v0', n);
     }
+    if (n.marker?.name === 'todo' && !/^!todo\s+\S/.test(n.text))
+      push('E008', 'error', '!todo needs words after it (the statement)', n);
     if (n.marker?.name === 'proof' && !PROOF_KINDS.includes(n.marker.kind ?? ''))
       push('W104', 'warn', `unknown !proof kind "${n.marker.kind ?? ''}"`, n);
     if (!n.derived && n.lineage.length && consumed.has(n.id))

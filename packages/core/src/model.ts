@@ -14,7 +14,7 @@ export interface Diagnostic {
 }
 
 export interface Marker {
-  /** constraint | impl | invariant | proof | example | question | later */
+  /** constraint | impl | invariant | proof | example | todo | question | later */
   name: string;
   /** proof kind, only for `!proof <kind>:` */
   kind?: string;

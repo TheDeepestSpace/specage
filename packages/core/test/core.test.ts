@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import {
   parse,
   lint,
+  todoIds,
+  indexById,
   diff,
   flatten,
   normalize,
@@ -530,6 +532,45 @@ describe('reconcile helpers', () => {
     expect(run({}, [], [mk('q', 'z', { issue: 1, state: 'resolved' })])).toHaveLength(1);
     expect(run({ claims: { z: { hash: 'bbbbbbbbbbbb', status: 'pending' } } })).toEqual([]);
     expect(run({ claims: { nope: { hash: hashes.z, status: 'pending' } } })).toEqual([]);
+  });
+});
+
+describe('!todo', () => {
+  it('parses as a marker; lint errors without words', () => {
+    const s = parse('!todo later thing @a; !todo @b;');
+    expect(s.roots[0].marker).toEqual({ name: 'todo' });
+    expect(todoIds(s)).toEqual(new Set(['a', 'b']));
+    expect(lint(s).map((d) => d.code)).toEqual(['E008']);
+    expect(lint(parse('!todo x @a;')).map((d) => d.code)).not.toContain('E005');
+  });
+  it('holds issues claiming a todo leaf, even grouped with normal ones; released when removed', () => {
+    const w = (sp: string, ids: string[]) =>
+      undispatchedItems(
+        {
+          items: [
+            {
+              id: 'w',
+              issue: 1,
+              pr: null,
+              state: 'filed',
+              relations: [],
+              claims: Object.fromEntries(
+                ids.map((i) => [i, { hash: indexById(parse(sp)).get(i)!.hash, status: 'pending' }]),
+              ),
+            },
+          ],
+        } as any,
+        [],
+        [],
+        parse(sp),
+      );
+    expect(w('!todo x @a; y @b;', ['a'])).toEqual([]);
+    expect(w('!todo x @a; y @b;', ['a', 'b'])).toEqual([]);
+    expect(w('x @a; y @b;', ['a', 'b'])).toHaveLength(1);
+  });
+  it('works inside >later: and ? subtrees', () => {
+    const s = parse('>later: P @p { !todo x @p.a; };');
+    expect(todoIds(s)).toEqual(new Set(['p.a']));
   });
 });
 

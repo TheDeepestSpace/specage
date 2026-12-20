@@ -650,6 +650,53 @@ describe('plan undispatched / question reanchor / state validate --spec', () => 
   });
 });
 
+describe('!todo dispatch gating', () => {
+  it('plan undispatched skips todo claims; outbox fire holds them', () => {
+    const d = tmp();
+    const spec = join(d, 's.specage');
+    writeFileSync(spec, '!todo later @t; Lone @z;\n');
+    const h = JSON.parse(run(['hash', spec, '--json']).out);
+    writeFileSync(
+      join(d, 'work.yaml'),
+      `items:\n  - {id: w1, issue: 7, state: filed, claims: {t: {hash: "${h.t.hash}", status: pending}}}\n`,
+    );
+    const r = run(['plan', 'undispatched', d, '--spec', spec, '--write']);
+    expect(r.out).toContain('nothing undispatched');
+    mkdirSync(join(d, 'outbox'));
+    writeFileSync(
+      join(d, 'outbox/o.json'),
+      JSON.stringify({
+        id: 'o',
+        kind: 'implement',
+        target: 7,
+        body: '',
+        spec_ids: [`t@${h.t.hash}`],
+        created: '2026-10-30T02:15:11Z',
+      }),
+    );
+    const f = run([
+      'outbox',
+      'fire',
+      '--unfired',
+      '--intern',
+      'o/i',
+      '--project',
+      'r',
+      '--data-repo',
+      'o/data',
+      '--repo',
+      'o/calc',
+      '--cwd',
+      d,
+      '--spec',
+      spec,
+      '--dry-run',
+    ]);
+    expect(f.out).toContain('claims a !todo leaf');
+    expect(f.out).not.toContain('gh ');
+  });
+});
+
 describe('threads pending', () => {
   it('lists unanswered threads and drops answered ones', () => {
     const d = tmp();
