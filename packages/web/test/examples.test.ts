@@ -34,7 +34,23 @@ describe('example dropdown model', () => {
       src: 'https://raw.githubusercontent.com/o/r/b/a.png',
     });
     const gif = exampleModel(art('gif'), base.hash);
-    expect(gif).toMatchObject({ render: 'gif', src: base.url, href: base.url });
+    expect(gif).toMatchObject({
+      render: 'gif',
+      src: 'https://github.com/o/r/raw/bbbbbbb/docs/ex.txt',
+      href: base.url,
+    });
+  });
+  it('rewrites blob to raw for img src, keeps href', () => {
+    const m = exampleModel(art('image'), base.hash);
+    expect(m.src).toBe('https://github.com/o/r/raw/bbbbbbb/docs/ex.txt');
+    expect(m.href).toBe(base.url);
+  });
+  it('leaves raw urls as is and text unaffected', () => {
+    const raw = 'https://github.com/o/r/raw/bbbbbbb/a.png';
+    expect(exampleModel(art('image', { url: raw }), base.hash).src).toBe(raw);
+    const t = exampleModel(art('text', { text: 'hi' }), base.hash);
+    expect(t.src).toBeUndefined();
+    expect(t.href).toBe(base.url);
   });
   it('flags stale artifacts and refuses non-github hosts', () => {
     expect(exampleModel(art('text'), 'c'.repeat(12)).stale).toBe(true);
