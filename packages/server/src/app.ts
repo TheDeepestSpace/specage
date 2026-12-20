@@ -639,7 +639,8 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       if (commentsText !== null && !commentsText.trim())
         return c.json({ error: 'comments.yaml is empty, refusing to overwrite' }, 422);
       const cur = parseComments(commentsText);
-      if (cur.issues.length) return c.json({ error: `comments.yaml is invalid: ${cur.issues.join('; ')}` }, 422);
+      if (cur.issues.length)
+        return c.json({ error: `comments.yaml is invalid: ${cur.issues.join('; ')}` }, 422);
       let next;
       try {
         next = applyOp(cur.threads, clean, author, new Date(now()).toISOString(), hashes);
