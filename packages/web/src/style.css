@@ -260,11 +260,10 @@ pre {
     animation: none;
   }
 }
-.st-implemented {
-  background: var(--c-implemented);
-}
+.st-implemented,
 .st-verified {
-  background: var(--c-verified);
+  /* implemented statements carry no state colour */
+  background: transparent;
 }
 .st-stale {
   background: var(--c-stale);
@@ -788,7 +787,7 @@ body .cm-tooltip.cm-tooltip-autocomplete {
 }
 .cm-editor .cm-line.st-line-implemented,
 .cm-editor .cm-line.st-line-verified {
-  --stmt-c: var(--c-implemented);
+  --stmt-c: transparent;
 }
 .cm-editor .cm-line.st-line-stale {
   --stmt-c: var(--c-stale);
