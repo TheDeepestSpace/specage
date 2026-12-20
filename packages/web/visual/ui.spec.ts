@@ -199,6 +199,9 @@ test.describe('dark scheme', () => {
     await page.keyboard.press('Escape');
     await page.locator('#vim').uncheck();
     await page.locator('h1').first().click(); // blur the editor so no cursor is in the shot
+    // status decorations re-render async after the clicks; settle before the shot
+    await expect(page.locator('.dot[data-status="verified"]')).toBeVisible();
+    await expect(page.locator('.cm-line.st-line-verified')).toHaveCount(1);
     await expect(page).toHaveScreenshot('editor-dark.png');
   });
 });
