@@ -465,6 +465,59 @@ describe('API', () => {
     expect((await post({ op: 'create', node: 'shoot.cap', body: 'three' })).status).toBe(200);
     expect(h.github.calls).toContain(`getFile comments.yaml@${pinned}`);
   });
+  it('state returns threads from a real-shaped comments.yaml (open and resolved)', async () => {
+    const h = harness();
+    await h.signup(auth());
+    // Shaped like a real file: ids, unquoted numeric-looking node_hash, open + resolved threads.
+    h.github.files['specages/r/spec:comments.yaml'] = [
+      'threads:',
+      '  - id: t-0001',
+      '    node: shoot.burst',
+      '    node_hash: 000000000000',
+      '    state: open',
+      '    comments:',
+      '      - {id: t-0001.1, author: owner, at: 2026-12-01T10:00:00Z, body: why a burst?}',
+      '      - {id: t-0001.2, author: the-intern, at: 2026-12-01T11:00:00Z, body: spec says so}',
+      '  - id: t-0002',
+      '    node: shoot.cap',
+      '    node_hash: 111111111111',
+      '    state: resolved',
+      '    resolved_by: owner',
+      '    resolved_at: 2026-12-02T09:00:00Z',
+      '    comments:',
+      '      - {id: t-0002.1, author: owner, at: 2026-12-02T08:00:00Z, body: capped at 30?}',
+      '  - id: t-0003',
+      '    node: shoot.cap',
+      '    node_hash: 111111111111',
+      '    state: open',
+      '    comments:',
+      '      - {id: t-0003.1, author: owner, at: 2026-12-03T08:00:00Z, body: raise the cap}',
+      '',
+    ].join('\n');
+    const st = (await (await h.req('GET', '/api/r/o/r/state')).json()) as any;
+    expect(st.warnings).toEqual([]);
+    expect(st.threads.map((t: any) => t.id)).toEqual(['t-0001', 't-0002', 't-0003']);
+    expect(st.threads[0].node_hash).toBe('000000000000');
+    const open = (node: string) =>
+      st.threads.filter((t: any) => t.node === node && t.state === 'open').length;
+    expect(open('shoot.burst')).toBe(1); // badge counts per node
+    expect(open('shoot.cap')).toBe(1);
+  });
+  it('state surfaces an invalid comments.yaml as a warning instead of silently dropping threads', async () => {
+    const h = harness();
+    await h.signup(auth());
+    h.github.files['specages/r/spec:comments.yaml'] = 'threads: 5';
+    const st = (await (await h.req('GET', '/api/r/o/r/state')).json()) as any;
+    expect(st.threads).toEqual([]);
+    expect(st.warnings.join(' ')).toMatch(/comments\.yaml/);
+    const r = await h.req('POST', '/api/r/o/r/comments', {
+      op: 'create',
+      node: 'shoot.cap',
+      body: 'x',
+    });
+    expect(r.status).toBe(422);
+    expect(((await r.json()) as any).error).toMatch(/comments\.yaml is invalid: /);
+  });
   it('questions: answers append to the thread on the trail branch; question stays open', async () => {
     const h = harness();
     await h.signup(auth());
@@ -670,8 +723,12 @@ describe('GitHub access', () => {
           token: 'ghs_SECRET_TOKEN',
           expires_at: new Date(Date.now() + 3600e3).toISOString(),
         });
+      if (u.pathname.includes('/contents/big.yaml'))
+        return j({ content: '', encoding: 'none', sha: 'f'.repeat(40), size: 1_500_000 });
       if (u.pathname.includes('/contents/'))
         return j({ content: Buffer.from('hello').toString('base64') });
+      if (u.pathname.endsWith(`/git/blobs/${'f'.repeat(40)}`))
+        return j({ content: Buffer.from('threads: []\n').toString('base64'), encoding: 'base64' });
       if (
         u.pathname.includes('/git/ref/specage/dispatched/') ||
         u.pathname.includes('/specages/new/')
@@ -715,6 +772,15 @@ describe('GitHub access', () => {
       repositories: ['specage-data'],
       permissions: { contents: 'write' },
     });
+  });
+  it('getFile reads files over 1 MB via the git blob API (contents answers encoding "none")', async () => {
+    const { log, gh } = mock();
+    // GitHub's contents API returns `content: "", encoding: "none"` for 1-100 MB files; decoding
+    // that as an empty file silently read a large comments.yaml as "no threads".
+    expect(await gh.getFile('big.yaml', 'specages/r/spec')).toBe('threads: []\n');
+    const blob = log.find((l) => l.path.includes('/git/blobs/'));
+    expect(blob).toBeDefined();
+    expect(ALLOWED.some((r) => r.method === 'GET' && r.re.test(blob!.path))).toBe(true);
   });
   it('every request made by every operation is on the allowlist', async () => {
     const { log, gh } = mock();
