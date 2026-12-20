@@ -17,6 +17,11 @@ export interface ExampleModel {
   stale: boolean;
 }
 
+/** GitHub `blob` pages are HTML; `<img>` needs the `raw` form. Other URLs pass through. */
+function rawSrc(url: string | undefined): string | undefined {
+  return url?.replace(/^(https:\/\/github\.com\/[^/]+\/[^/]+)\/blob\//, '$1/raw/');
+}
+
 /** What the dropdown under an `!example` line shows. `hash` is the statement's current hash. */
 export function exampleModel(a: ExampleArtifact | undefined, hash: string): ExampleModel {
   if (!a) return { open: false, summary: 'example', render: 'none', stale: false };
@@ -26,7 +31,7 @@ export function exampleModel(a: ExampleArtifact | undefined, hash: string): Exam
     summary: `example (${a.kind})`,
     render: a.kind,
     text: a.kind === 'text' ? (a.text ?? '') : undefined,
-    src: a.kind === 'text' ? undefined : href,
+    src: a.kind === 'text' ? undefined : rawSrc(href),
     href,
     label: `${a.path}@${a.commit.slice(0, 7)}`,
     stale: a.hash !== hash,
