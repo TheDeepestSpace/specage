@@ -260,11 +260,10 @@ pre {
     animation: none;
   }
 }
-.st-implemented {
-  background: var(--c-implemented);
-}
+.st-implemented,
 .st-verified {
-  background: var(--c-verified);
+  /* implemented statements carry no state colour */
+  background: transparent;
 }
 .st-stale {
   background: var(--c-stale);
@@ -766,11 +765,46 @@ body .cm-tooltip.cm-tooltip-autocomplete {
 .thumbs:empty {
   display: none;
 }
-.thumb {
+.thumbs .thumb {
+  min-width: 0;
+  min-height: 0;
+  width: auto;
+  height: auto;
   max-width: 96px;
   max-height: 96px;
+  object-fit: contain;
   border: 1px solid var(--border, #ccc);
   border-radius: 4px;
+  cursor: zoom-in;
+}
+.viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.7);
+}
+.viewer-frame {
+  position: relative;
+  display: inline-block;
+  line-height: 0;
+}
+.viewer-frame img {
+  display: block;
+  max-width: 90vw;
+  max-height: 90vh;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.viewer-x {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  line-height: 1;
+  cursor: pointer;
 }
 .thumb-wrap {
   position: relative;
@@ -799,7 +833,7 @@ body .cm-tooltip.cm-tooltip-autocomplete {
 }
 .cm-editor .cm-line.st-line-implemented,
 .cm-editor .cm-line.st-line-verified {
-  --stmt-c: var(--c-implemented);
+  --stmt-c: transparent;
 }
 .cm-editor .cm-line.st-line-stale {
   --stmt-c: var(--c-stale);
@@ -827,6 +861,10 @@ body .cm-tooltip.cm-tooltip-autocomplete {
   vertical-align: middle;
   cursor: pointer;
   user-select: none;
+  visibility: hidden; /* no layout shift when shown */
+}
+.trace-badge.on {
+  visibility: visible;
 }
 .trace-badge.imp {
   color: var(--c-in_progress);
@@ -878,4 +916,59 @@ dialog.trace-modal {
 }
 .inv-failure {
   border-left-color: #cf222e;
+}
+
+details.example {
+  display: inline-block;
+  vertical-align: top;
+  margin: 0 0 0 0.75em;
+  font-size: 0.85em;
+  white-space: normal;
+}
+details.example > summary {
+  display: inline-block;
+  cursor: pointer;
+  color: var(--mut);
+}
+details.example .example-box {
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
+  overflow: hidden;
+}
+details.example img {
+  max-width: 100%;
+  display: block;
+  border-radius: 8px;
+  overflow: hidden;
+}
+details.example pre {
+  overflow: auto;
+  margin: 4px 0;
+}
+
+.activity-host {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem 1rem 2rem;
+}
+.act-graph {
+  display: flex;
+  align-items: center;
+  gap: 2rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+}
+.act-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.act-card {
+  white-space: nowrap;
 }

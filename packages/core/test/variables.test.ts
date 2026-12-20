@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flatten, parse } from '../src/index.js';
+import { flatten, lint, parse } from '../src/index.js';
 
 const byText = (src: string, t: string) => {
   const n = flatten(parse(src)).find((x) => x.text.startsWith(t));
@@ -56,5 +56,65 @@ describe('variables', () => {
     const n = byText('costs $5 and $Home and $foo;', 'costs');
     expect(n.varRefs).toBeUndefined();
     expect(n.refs).toEqual(['foo']);
+  });
+
+  it('spaces allowed between name and =', () => {
+    for (const src of ['@a =x;', '@a = x;', '@a\t=x;']) {
+      const s = parse(src);
+      expect(s.diagnostics).toEqual([]);
+      expect(s.roots[0].variable).toBe('a');
+      expect(s.roots[0].text).toBe('x');
+    }
+  });
+
+  it('dotted names declare and resolve', () => {
+    const s = parse('@a.b=val; use $a.b here;');
+    expect(s.roots[0].variable).toBe('a.b');
+    const u = byText('@a.b=val; use $a.b here;', 'use');
+    expect(u.varRefs).toEqual(['a.b']);
+    expect(u.refs).toEqual([]);
+    expect(s.diagnostics).toEqual([]);
+  });
+
+  it('trailing period is not part of the name', () => {
+    const n = byText('@a.b=v; see $a.b. And $a.b.;', 'see');
+    expect(n.varRefs).toEqual(['a.b']);
+    const m = byText('@a=v; see $a.;', 'see');
+    expect(m.varRefs).toEqual(['a']);
+  });
+
+  it('dotted name scoped to its block', () => {
+    const s = 'blk { @x.y=1; in $x.y; }; out $x.y;';
+    expect(byText(s, 'in').varRefs).toEqual(['x.y']);
+    expect(byText(s, 'out').varRefs).toBeUndefined();
+  });
+
+  describe('unknown references', () => {
+    const lintCodes = (src: string) => lint(parse(src)).filter((d) => d.code === 'E007');
+    it('unknown name is an error', () => {
+      const d = lintCodes('see $nope;');
+      expect(d).toHaveLength(1);
+      expect(d[0].level).toBe('error');
+    });
+    it('variable declared in a sibling scope is unknown', () => {
+      expect(lintCodes('a { @v=x; }; b { use $v; };')).toHaveLength(1);
+    });
+    it('known variable and known id do not error', () => {
+      expect(lintCodes('@v=x; use $v;')).toEqual([]);
+      expect(lintCodes('a @a-1; see $a-1;')).toEqual([]);
+    });
+  });
+});
+
+import { resolvePlannerAgent } from '../src/index.js';
+describe('resolvePlannerAgent', () => {
+  it('reads @backend/@model from the planner agent block', () => {
+    const s = parse(
+      'x { planner agent { @backend = claude; @model = claude-opus-5-5; is dispatched; }; };',
+    );
+    expect(resolvePlannerAgent(s)).toEqual({ backend: 'claude', model: 'claude-opus-5-5' });
+  });
+  it('empty when absent', () => {
+    expect(resolvePlannerAgent(parse('a; b;'))).toEqual({});
   });
 });

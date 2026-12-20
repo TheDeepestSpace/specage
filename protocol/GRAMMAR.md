@@ -37,7 +37,7 @@ text      = [ marker ] , prose ;
 - A reference is `$` followed by an ID (`/[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)*/`), not preceded by a word character or `$`. `$5` and `$Home` are plain text.
 - References resolve against explicit IDs only. Derived names are unstable, so don't reference them.
 - References are part of the prose (they are hashed) and form a dependency graph. When a referenced statement changes, is removed, renamed, split or merged, everything that references it, directly or transitively, is reported as a stale dependent (`stale_dependents` in the diff) for the agent to re-evaluate.
-- Unresolved references and self-references are warnings (W107, W108).
+- An unresolved reference (neither a variable in scope nor an explicit ID) is an error (E007); self-references are warnings (W108).
 
 ## Markers
 
@@ -49,6 +49,7 @@ First token of a leaf's text. Blocks carry none in v0.
 | `!constraint:` | Hard rule. Never trade it away |
 | `!impl:` | Pins how something is built |
 | `!invariant:` | Must hold for all inputs |
+| `!example <description>` | (no colon) The implementing agent must submit an artifact (text, image or gif) matching the description, preserved in the project repo; shown as a dropdown under the line. |
 | `!proof <kind>:` | The human must see this artifact before a PR touching the parent subtree merges. Kinds: video, screenshot, demo, snippet, transcript, walkthrough |
 | `?` | Open question or undecided. Don't implement it |
 | `>later:` | Known follow-up. Don't build it until the marker is removed |
@@ -87,7 +88,7 @@ Remove the `<-` clause after one dispatch has consumed it.
 | W104 | warn | Unknown `!proof` kind |
 | W105 | warn | `<-` survived the dispatch that consumed it (needs `--state`) |
 | W106 | warn | Marker on a block (ignored) |
-| W107 | warn | `$id` reference to an ID that doesn't exist |
+| E007 | error | `$name` matches neither a variable in scope nor an existing ID |
 | W108 | warn | Statement references itself |
 
 Run `specage lint <file>`; add `--json` for machine output.

@@ -1,5 +1,6 @@
 import { scanBraces } from './braces.js';
 import { vimExt } from './vimext.js';
+import { rewrapCurrent } from './linewrap.js';
 import {
   acceptCompletion,
   autocompletion,
@@ -41,7 +42,14 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import { Vim, getCM } from '@replit/codemirror-vim';
-import { diff as coreDiff, lint, parse, type State, type Thread } from '@specage/core/browser';
+import {
+  diff as coreDiff,
+  lint,
+  parse,
+  type ExampleArtifact,
+  type State,
+  type Thread,
+} from '@specage/core/browser';
 import { api, ApiError, loadMe } from './api.js';
 import {
   analyse,
@@ -56,6 +64,7 @@ import {
   type Analysis,
 } from './analysis.js';
 import { conflictDialog } from './conflict.js';
+import { renderActivity } from './activity.js';
 import { h, setupBadge, store, warningBanner, type SetupInfo } from './dom.js';
 import grammarSrc from '../../../protocol/GRAMMAR.md?raw';
 import { renderMarkdown } from './markdown.js';
@@ -65,6 +74,7 @@ import { renderPane } from './tracepane.js';
 import { badges } from './traces.js';
 import { openImpModal, openPrfModal } from './tracemodal.js';
 import { openCount } from './threads.js';
+import { exampleDropdown } from './examples.js';
 import { aggregateText } from './viewer.js';
 
 const VIM_KEY = 'editor-vim';
@@ -90,12 +100,14 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   let state: State = emptyState();
   let active = new Set<string>();
   let threads: Thread[] = [];
+  let examples: ExampleArtifact[] = [];
   let warnings: string[] = [];
   try {
     [spec, state] = await Promise.all([
       api('GET', `/api/r/${repo}/spec`),
       api('GET', `/api/r/${repo}/state`).then((s: any) => {
         threads = s.threads ?? [];
+        examples = s.examples ?? [];
         warnings = s.warnings ?? [];
         active = new Set<string>(s.active_nodes ?? []);
         return {
@@ -119,11 +131,15 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         .then((s: any) => {
           state = { ...state, work: s.work, invocations: s.invocations ?? [], trace: s.trace };
           active = new Set<string>(s.active_nodes ?? []);
+          examples = s.examples ?? [];
+          view.dispatch({ effects: setState.of(null) });
           paneUpdate();
+          repaintActivity();
         })
         .catch(() => {});
     });
   }
+  let repaintActivity = () => {};
   let baseSha = spec.head_sha;
   let baseText = spec.content;
   let pinned = false;
@@ -243,6 +259,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
       const s = document.createElement('span');
       s.className = `trace-badge ${this.kind}`;
       s.dataset.kind = this.kind;
+      s.dataset.stmt = this.id;
       s.title = this.kind === 'imp' ? 'implementation trace' : 'proof trace';
       s.textContent = this.kind;
       // keep the editor selection / vim mode untouched
@@ -262,12 +279,45 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   const traceBadges = ViewPlugin.fromClass(
     class {
       decorations: DecorationSet;
-      constructor(v: EditorView) {
+      hovered: string | null = null;
+      constructor(readonly v: EditorView) {
         this.decorations = this.build(v);
+        // badges are hidden unless the pointer or cursor is on any line of their statement
+        v.dom.addEventListener('mousemove', this.onMove);
+        v.dom.addEventListener('mouseleave', this.onLeave);
+        this.schedule();
+      }
+      destroy() {
+        this.v.dom.removeEventListener('mousemove', this.onMove);
+        this.v.dom.removeEventListener('mouseleave', this.onLeave);
+      }
+      stmtAt(ln: number): string | null {
+        return statementLines(this.v.state.field(analysisField)).get(ln)?.id ?? null;
+      }
+      onMove = (e: MouseEvent) => {
+        // moving onto the badge itself keeps the statement active
+        if ((e.target as HTMLElement).closest?.('.trace-badge')) return;
+        const pos = this.v.posAtCoords({ x: e.clientX, y: e.clientY }, false);
+        this.hovered = this.stmtAt(this.v.state.doc.lineAt(pos).number);
+        this.refresh();
+      };
+      onLeave = () => {
+        this.hovered = null;
+        this.refresh();
+      };
+      refresh() {
+        const sel = this.v.state;
+        const cur = this.stmtAt(sel.doc.lineAt(sel.selection.main.head).number);
+        for (const el of this.v.dom.querySelectorAll<HTMLElement>('.trace-badge'))
+          el.classList.toggle('on', el.dataset.stmt === this.hovered || el.dataset.stmt === cur);
+      }
+      schedule() {
+        this.v.requestMeasure({ read: () => null, write: () => this.refresh() });
       }
       update(u: ViewUpdate) {
         if (u.docChanged || u.transactions.some((t) => t.effects.some((e) => e.is(setState))))
           this.decorations = this.build(u.view);
+        this.schedule();
       }
       build(v: EditorView): DecorationSet {
         const doc = v.state.doc;
@@ -318,6 +368,50 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     },
     { decorations: (p) => p.decorations },
   );
+
+  // closed-by-default dropdown under each `!example` statement, showing its submitted artifact
+  class ExampleWidget extends WidgetType {
+    constructor(
+      readonly art: ExampleArtifact | undefined,
+      readonly hash: string,
+    ) {
+      super();
+    }
+    eq(o: ExampleWidget) {
+      return JSON.stringify(o.art) === JSON.stringify(this.art) && o.hash === this.hash;
+    }
+    toDOM() {
+      return exampleDropdown(this.art, this.hash);
+    }
+    ignoreEvent() {
+      return true;
+    }
+  }
+  const buildExamples = (st: EditorState): DecorationSet => {
+    const doc = st.doc;
+    const an = st.field(analysisField);
+    const last = statementLastLines(an);
+    const out: Range<Decoration>[] = [];
+    for (const [n, ln] of last) {
+      if (n.marker?.name !== 'example' || !n.id || ln > doc.lines) continue;
+      out.push(
+        Decoration.widget({
+          widget: new ExampleWidget(
+            examples.find((e) => e.id === n.id),
+            n.hash,
+          ),
+          side: 1, // inline, so the toggle shares the statement's line
+        }).range(doc.line(ln).to),
+      );
+    }
+    return Decoration.set(out, true);
+  };
+  const exampleField = StateField.define<DecorationSet>({
+    create: buildExamples,
+    update: (deco, tr) =>
+      tr.docChanged || tr.effects.some((e) => e.is(setState)) ? buildExamples(tr.state) : deco,
+    provide: (f) => EditorView.decorations.from(f),
+  });
 
   const foldBySpec = foldService.of((st, from, to) => {
     const a = st.field(analysisField);
@@ -473,6 +567,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     { label: '!constraint:', detail: 'constraint', apply: '!constraint: ' },
     { label: '!impl:', detail: 'implementation note', apply: '!impl: ' },
     { label: '!proof', detail: 'proof (e.g. !proof video:)', apply: '!proof ' },
+    { label: '!example', detail: 'artifact the agent must provide', apply: '!example ' },
     { label: '?', detail: 'open question' },
     { label: '>later:', detail: 'deferred item' },
   ].map((o) => ({ type: 'keyword', ...o }));
@@ -591,22 +686,49 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     },
     'GRAMMAR.md',
   );
-  const selectTab = (which: 'spec' | 'grammar') => {
+  const activityEl = h('div', {
+    id: 'activity',
+    class: 'activity-host',
+    role: 'tabpanel',
+    'aria-labelledby': 'tab-activity',
+    hidden: true,
+  });
+  const activityTab = h(
+    'button',
+    { id: 'tab-activity', role: 'tab', 'aria-selected': 'false', 'aria-controls': 'activity' },
+    'Activity',
+  );
+  let activityAll = false;
+  const paintActivity = () => {
+    activityEl.replaceChildren(
+      renderActivity(state.invocations, activityAll, () => {
+        activityAll = true;
+        paintActivity();
+      }),
+    );
+  };
+  repaintActivity = paintActivity;
+  const selectTab = (which: 'spec' | 'grammar' | 'activity') => {
     const spec = which === 'spec';
     specTab.setAttribute('aria-selected', String(spec));
-    grammarTab.setAttribute('aria-selected', String(!spec));
+    grammarTab.setAttribute('aria-selected', String(which === 'grammar'));
+    activityTab.setAttribute('aria-selected', String(which === 'activity'));
     editorEl.hidden = !spec;
-    grammarEl.hidden = spec;
+    grammarEl.hidden = which !== 'grammar';
+    activityEl.hidden = which !== 'activity';
+    if (which === 'activity') paintActivity();
     if (spec) view.focus();
   };
   specTab.addEventListener('click', () => selectTab('spec'));
   grammarTab.addEventListener('click', () => selectTab('grammar'));
+  activityTab.addEventListener('click', () => selectTab('activity'));
   const editorCol = h(
     'div',
     { class: 'editor-col' },
-    h('div', { class: 'tabs', role: 'tablist' }, specTab, grammarTab),
+    h('div', { class: 'tabs', role: 'tablist' }, specTab, grammarTab, activityTab),
     editorEl,
     grammarEl,
+    activityEl,
   );
   const setupSlot = h('span', { class: 'setup-slot' });
   // non-blocking: the badge appears only when auto-merge isn't fully set up (clears on next load once fixed)
@@ -715,6 +837,24 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   Vim.defineEx('write', 'w', () => void save());
   // `qq` in insert mode leaves it (only active while the vim extension is on)
   Vim.map('qq', '<Esc>', 'insert');
+  // `qqq` in normal mode re-wraps the statement under the cursor (shadows macro recording)
+  Vim.defineEx('rewrap', 'rewrap', (cm: { cm6: EditorView }) => void rewrapCurrent(cm.cm6));
+  // A plain `Vim.map('qqq', ...)` never fires: the built-in `q<register>` full-matches on `qq`
+  // first. So `q` itself is an action that counts consecutive presses; any other key resets it.
+  let qRun = 0;
+  editorEl.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'q' && e.key !== 'Shift' && e.key !== 'Control' && e.key !== 'Alt') qRun = 0;
+    },
+    true,
+  );
+  Vim.defineAction('rewrapOnThirdQ', (cm: { cm6: EditorView }) => {
+    if (++qRun < 3) return;
+    qRun = 0;
+    rewrapCurrent(cm.cm6);
+  });
+  Vim.mapCommand('q', 'action', 'rewrapOnThirdQ', {}, { context: 'normal' });
 
   let tabEscape = false;
   const view: EditorView = new EditorView({
@@ -728,6 +868,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
         analysisField,
         lineNumbers(),
         lineTint,
+        exampleField,
         traceBadges,
         statusGutter,
         questionGutter,

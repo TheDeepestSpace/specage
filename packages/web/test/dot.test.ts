@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse, type State } from '@specage/core/browser';
 import { dotClass, dotPulse, dotStatus } from '../src/analysis.js';
@@ -32,6 +33,16 @@ describe('dot colour mapping', () => {
     expect(dotStatus(leaf('a'), s)).toBe('unknown');
   });
   it('class carries st-<status>', () => expect(dotClass('planned', false)).toBe('dot st-planned'));
+});
+
+describe('implemented has no state colour', () => {
+  const css = readFileSync(new URL('../src/style.css', import.meta.url), 'utf8');
+  it('dot is transparent', () =>
+    expect(css).toMatch(/\.st-implemented,\s*\.st-verified \{[^}]*background: transparent/));
+  it('line tint is transparent', () =>
+    expect(css).toMatch(
+      /st-line-implemented,\s*\.cm-editor \.cm-line\.st-line-verified \{\s*--stmt-c: transparent/,
+    ));
 });
 
 describe('dot pulse', () => {

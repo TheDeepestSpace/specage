@@ -21,6 +21,8 @@ import {
   lint,
   loadState,
   parseComments,
+  parseExamples,
+  ExampleArtifactSchema,
   loadComments,
   pendingThreads,
   summarize,
@@ -29,6 +31,7 @@ import {
   type SpecNode,
 } from '@specage/core';
 import { setInvocation, setWorkState } from './callback.js';
+import { syncMerged } from './sync.js';
 import {
   buildDispatch,
   dispatchCommand,
@@ -284,7 +287,37 @@ export function cmdThreads(a: Args): number {
   return 0;
 }
 
-/** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <trail checkout>] */
+/**
+ * specage example add <trail dir> --id <stmt id> --hash <h> --path <p> --commit <sha> --kind text|image|gif --url <https url> [--text-file <f>]
+ * Upserts the artifact for the `!example` statement in <trail dir>/examples.yaml (one entry per id).
+ */
+export function cmdExample(a: Args): number {
+  const dir = a._[2];
+  if (a._[1] !== 'add' || !dir)
+    throw new CliError(
+      'usage: specage example add <trail dir> --id … --hash … --path … --commit … --kind … --url … [--text-file f]',
+    );
+  const tf = str(a, 'text-file');
+  const r = ExampleArtifactSchema.safeParse({
+    id: str(a, 'id'),
+    hash: str(a, 'hash'),
+    path: str(a, 'path'),
+    commit: str(a, 'commit'),
+    kind: str(a, 'kind'),
+    url: str(a, 'url'),
+    ...(tf ? { text: readFileSync(tf, 'utf8') } : {}),
+  });
+  if (!r.success)
+    throw new CliError(r.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
+  const file = join(dir, 'examples.yaml');
+  const cur = parseExamples(existsSync(file) ? readFileSync(file, 'utf8') : null).examples;
+  const examples = [...cur.filter((e) => e.id !== r.data.id), r.data];
+  writeFileSync(file, YAML.stringify({ examples }));
+  out(`recorded example for ${r.data.id}`);
+  return 0;
+}
+
+/** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--parent <inv>] [--state-dir <trail checkout>] */
 export function cmdInvocation(a: Args): number {
   const id = str(a, 'id');
   const status = str(a, 'status');
@@ -302,6 +335,7 @@ export function cmdInvocation(a: Args): number {
       kind,
       nodes: str(a, 'nodes')?.split(',').filter(Boolean),
       runUrl: str(a, 'run-url'),
+      parent: str(a, 'parent'),
     });
   } catch (e) {
     throw new CliError((e as Error).message);
@@ -403,7 +437,31 @@ export function cmdState(a: Args): number {
     }
     throw new CliError(`push failed after 5 tries: ${last}`, 3);
   }
-  throw new CliError('usage: specage state validate <dir> | commit -m <msg>');
+  if (sub === 'sync') {
+    const dir = a._[2];
+    const repo = str(a, 'repo');
+    if (!dir || !repo)
+      throw new CliError('usage: specage state sync <trail dir> --repo <owner/repo>');
+    const synced = syncMerged(dir, (n) => {
+      const pr = JSON.parse(gh(['api', `repos/${repo}/pulls/${n}`]));
+      if (!pr.merged) return { merged: false, messages: [] };
+      const commits = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/commits`]));
+      return {
+        merged: true,
+        mergeSha: pr.merge_commit_sha ?? undefined,
+        messages: [...commits.map((c: any) => c.commit.message as string), pr.body ?? ''],
+      };
+    });
+    out(
+      synced.length
+        ? `synced merged PRs: ${synced.map((n) => `#${n}`).join(' ')}`
+        : 'nothing to sync',
+    );
+    return 0;
+  }
+  throw new CliError(
+    'usage: specage state validate <dir> | commit -m <msg> | sync <dir> --repo <o/r>',
+  );
 }
 
 function sleepSync(ms: number) {
@@ -507,6 +565,7 @@ export function cmdOutbox(a: Args): number {
           status: 'queued',
           kind: invocationKind(implement ? 'implement' : 'amend'),
           nodes: entry.spec_ids.map((s) => s.split('@')[0]),
+          parent: str(a, 'parent'),
         });
         if (unfired)
           writeFileSync(
@@ -581,7 +640,8 @@ export function cmdCallback(a: Args): number {
     const invocation = `inv-${randomUUID().slice(0, 8)}`;
     const dispatch = buildDispatch({
       invocation,
-      kind: prNum ? 'amend' : ctx.kind,
+      kind:
+        prNum && ctx.kind !== 'ci_fixer' && ctx.kind !== 'conflict_resolver' ? 'amend' : ctx.kind,
       repo: ctx.repo,
       data_repo: data,
       specage_repo: specage,
@@ -605,8 +665,13 @@ export function cmdCallback(a: Args): number {
         setInvocation(stateDir, {
           id: invocation,
           status: 'queued',
-          kind: invocationKind(prNum ? 'amend' : ctx.kind),
+          kind: invocationKind(
+            prNum && ctx.kind !== 'ci_fixer' && ctx.kind !== 'conflict_resolver'
+              ? 'amend'
+              : ctx.kind,
+          ),
           nodes: ctx.spec_ids.map((s) => s.split('@')[0]),
+          parent: ctx.invocation,
         });
     }
   } else if (stateDir && !setWorkState(stateDir, at, d.state))

@@ -8,7 +8,7 @@ Prompts for the-intern `dispatch_agent` runs, referenced as
 | file | used for |
 | --- | --- |
 | `implement.md` | implement a filed issue (opens a PR) |
-| `amend.md` | amend an open PR (`pr=N`): spec moved, review findings, verifier correction |
+| `amend.md` | amend an open PR (`pr=N`): spec moved, review findings, verifier correction; also used for `ci_fixer` (CI failure) and `conflict_resolver` (merge conflict) |
 | `review.md` | review an implement PR against the spec |
 | `discovery.md` | the planner session for a spec commit (reconcile ladder, filing). dispatched by the specage server on spec save through `dispatch_agent` with no issue/PR target; context carries `before`/`after` (the cursor and the new spec commit) |
 

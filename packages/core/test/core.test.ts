@@ -297,14 +297,14 @@ describe('$id references', () => {
     const n = flatten(parse('see $a.b, $a.b and $c-d. @z;'));
     expect(n[0].refs).toEqual(['a.b', 'c-d']);
   });
-  it('W107 unresolved, W108 self', () => {
+  it('E007 unresolved, W108 self', () => {
     const codes = lint(parse('x $nope @a; y $b @b;')).map((d) => d.code);
-    expect(codes).toContain('W107');
+    expect(codes).toContain('E007');
     expect(codes).toContain('W108');
-    expect(lint(parse(src)).map((d) => d.code)).not.toContain('W107');
+    expect(lint(parse(src)).map((d) => d.code)).not.toContain('E007');
   });
   it('resolves explicit ids only; refs to derived names warn', () => {
-    expect(lint(parse('a b c; see $s-12345678 @r;')).map((d) => d.code)).toContain('W107');
+    expect(lint(parse('a b c; see $s-12345678 @r;')).map((d) => d.code)).toContain('E007');
   });
   it('flags transitive dependents of changed statements', () => {
     const o = 'a @a; uses $a @b; uses $b @c; other @d;';
@@ -633,5 +633,50 @@ describe('invocations state', () => {
       invocations: { items: [{ id: 'x', kind: 'nope', status: 'queued' }] },
     });
     expect(bad.issues.length).toBe(1);
+  });
+});
+
+describe('!example', () => {
+  it('parses as a known marker without colon, no lint error', async () => {
+    const { parse, lint, parseExamples } = await import('../src/index.js');
+    const spec = parse('@a { !example a screenshot of the login page; plain; };');
+    const n = spec.roots[0].children[0];
+    expect(n.marker).toEqual({ name: 'example' });
+    expect(lint(spec).filter((d) => d.level === 'error')).toEqual([]);
+    expect(parse('!example: x;').roots[0].marker?.unknown).toBe(true);
+    expect(parseExamples(undefined).examples).toEqual([]);
+  });
+  it('validates the artifact index, dropping bad entries', async () => {
+    const { parseExamples } = await import('../src/index.js');
+    const r = parseExamples(`examples:
+  - {id: s-a, hash: "123456789012", path: a.txt, commit: abcdef1, kind: text, url: "https://github.com/o/r/blob/abcdef1/a.txt", text: hi}
+  - {id: s-b, hash: "123456789012", path: b.png, commit: abcdef1, kind: video, url: "https://x"}
+  - {id: s-c, hash: "123456789012", path: c.png, commit: abcdef1, kind: image, url: "javascript:alert(1)"}
+`);
+    expect(r.examples.map((e) => e.id)).toEqual(['s-a']);
+    expect(r.issues).toHaveLength(2);
+  });
+});
+
+describe('invocation helpers', () => {
+  it('upserts per kind and checks out; planner nodes come from the diff', async () => {
+    const { upsertInvocation, changedNodeIds, parse } = await import('../src/index.js');
+    const YAML = (await import('yaml')).default;
+    let t: string | null = null;
+    for (const kind of ['planner', 'worker', 'reviewer', 'ci_fixer', 'conflict_resolver']) {
+      t = upsertInvocation(t, { id: `i-${kind}`, kind, status: 'queued', nodes: ['a'] });
+      t = upsertInvocation(t, { id: `i-${kind}`, status: 'failure' });
+    }
+    const items = YAML.parse(t!).items;
+    expect(items.map((i: any) => i.kind)).toEqual([
+      'planner',
+      'worker',
+      'reviewer',
+      'ci_fixer',
+      'conflict_resolver',
+    ]);
+    expect(items.every((i: any) => i.status === 'failure' && i.finished)).toBe(true);
+    const ids = changedNodeIds(parse('a @a;\n'), parse('a @a;\nb @b;\n'));
+    expect(ids).toEqual(['b']);
   });
 });

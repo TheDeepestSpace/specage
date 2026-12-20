@@ -1,5 +1,7 @@
+import { mkdirSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { useBackend, THREADS } from './mocks.js';
+import { flatten, parse } from '@specage/core';
 
 async function openEditor(
   page: Page,
@@ -339,6 +341,24 @@ test('editor: imp/prf badges and modals', async ({ page }) => {
   await expect(prf).toHaveText('prf');
   await expect(page.locator('.trace-badge')).toHaveCount(2); // only nodes with evidence
 
+  // hidden until the pointer or cursor is on the statement
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+  await expect(prf).toBeHidden();
+  await line.hover();
+  await expect(imp).toBeVisible();
+  await expect(prf).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+  await line.click({ position: { x: 5, y: 5 } }); // cursor on the line
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeVisible();
+  await expect(prf).toBeVisible();
+  await page.locator('.cm-line').first().click();
+  await page.mouse.move(0, 0);
+  await expect(imp).toBeHidden();
+
+  await line.hover();
   await imp.click();
   const dlg = page.locator('dialog.trace-modal');
   await expect(dlg.locator('.trace-tab')).toHaveText(['src/gun.ts', 'src/missing.ts']);
@@ -350,6 +370,7 @@ test('editor: imp/prf badges and modals', async ({ page }) => {
   await dlg.locator('.trace-close').click();
   await expect(dlg).toHaveCount(0);
 
+  await line.hover();
   await prf.click();
   await expect(dlg.locator('.trace-proofs li')).toHaveCount(2);
   // proof images load asynchronously; wait for them to actually decode
@@ -372,4 +393,168 @@ test('trace pane: dispatch invocation cards show kind and status', async ({ page
   await expect(cards.first()).toContainText('worker');
   await expect(cards.first()).toContainText('in progress');
   await expect(cards.nth(1)).toContainText('success');
+});
+
+const LONG_SPEC = `  Shooting @shoot {
+    A held trigger fires a burst of up to three shots and the HUD ammo bar drains one pip per shot until the magazine is empty @shoot.burst;
+    The player dies mid-burst if hit @shoot.death;
+  };
+`;
+
+// Also the source of the docs/examples/qqq-rewrap.gif frames: RECORD_QQQ_DIR=<dir> saves one PNG per step
+// (see scripts/record-qqq-gif.mjs).
+test('editor: qqq re-wraps a long statement (vim normal mode)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'desktop only');
+  const dir = process.env.RECORD_QQQ_DIR;
+  if (dir) mkdirSync(dir, { recursive: true });
+  const shot = async (n: string) => {
+    if (dir)
+      await page.screenshot({
+        path: `${dir}/${n}.png`,
+        clip: { x: 0, y: 0, width: 1280, height: 330 },
+      });
+  };
+  await openEditor(page, LONG_SPEC, 'A held trigger');
+  await page.locator('#vim').check();
+  const mode = page.locator('#vim-mode');
+  const line = page.locator('.cm-line', { hasText: 'A held trigger' });
+  await line.click();
+  await expect(mode).toHaveText('NORMAL');
+  const text = () => page.locator('.cm-content').innerText();
+  const before = await text();
+  expect(before.split('\n').some((l) => l.length > 100)).toBe(true);
+  await shot('1-before');
+  await page.keyboard.type('qq');
+  await shot('2-qq');
+  await page.keyboard.type('q');
+  await expect(page.locator('.cm-content')).toContainText('\\');
+  const after = (await text()).split('\n');
+  expect(after.every((l) => l.length <= 100)).toBe(true);
+  expect(after.filter((l) => l.endsWith(' \\')).length).toBeGreaterThan(0);
+  expect(after.join(' ').replace(/ \\\s+/g, ' ')).toContain(
+    'until the magazine is empty @shoot.burst;',
+  );
+  await shot('3-after');
+});
+
+test('code panel: statements in each state (implemented, in progress, planned, untracked)', async ({
+  page,
+}, info) => {
+  const spec = `
+  States @st {
+    Implemented statement @st.done;
+    In progress statement (agent running) @st.wip;
+    Planned statement @st.plan;
+    Untracked statement @st.none;
+  };
+`;
+  const h = (id: string) => flatten(parse(spec)).find((n) => n.id === id)!.hash;
+  const node = (id: string, status: string) => ({ spec_hash: h(id), status, evidence: [] });
+  await useBackend(page, {
+    spec,
+    activePrs: [7],
+    trail: {
+      'trace.yaml': {
+        retired_ids: [],
+        consumed_lineage: [],
+        nodes: {
+          'st.done': node('st.done', 'implemented'),
+          'st.wip': node('st.wip', 'in_progress'),
+          'st.plan': node('st.plan', 'planned'),
+        },
+      },
+      'work.yaml': {
+        items: [
+          {
+            id: 'w-wip',
+            issue: 1,
+            pr: 7,
+            state: 'in_progress',
+            relations: [],
+            claims: { 'st.wip': { hash: h('st.wip'), status: 'pending' } },
+          },
+        ],
+      },
+      'invocations.yaml': { items: [] },
+    },
+  });
+  // own repo: the server caches active PRs for 30s per repo
+  await page.goto('/r/acme/other');
+  await expect(page.locator('.cm-content')).toContainText('Untracked statement');
+  for (const st of ['implemented', 'in_progress', 'planned', 'unknown'])
+    await expect(page.locator(`.dot[data-status="${st}"]:visible`)).not.toHaveCount(0);
+  // implemented: no state colour on dot or line
+  await expect(page.locator('.dot[data-status="implemented"]').first()).toHaveCSS(
+    'background-color',
+    'rgba(0, 0, 0, 0)',
+  );
+  await expect(page.locator('.cm-line.st-line-implemented').first()).toHaveCSS(
+    'background-color',
+    /^(rgba\(0, 0, 0, 0\)|color\(srgb 0 0 0 \/ 0\))$/,
+  );
+  await expect(page.locator('.dot.pulse')).toHaveCount(2); // the leaf and its parent block
+  const shot = page.locator('.cm-editor');
+  await expect(shot).toHaveScreenshot('code-panel-states.png');
+  if (info.project.name === 'desktop' && process.env.UPDATE_DOCS)
+    await shot.screenshot({
+      path: 'docs/screenshots/code-panel-states.png',
+      animations: 'disabled',
+    });
+});
+
+test('activity tab: graphs of dispatch runs, 10 by default', async ({ page }) => {
+  const run = 'https://github.com/acme/tbgwaf/actions/runs/';
+  const items: unknown[] = [];
+  for (let n = 0; n < 12; n++) {
+    const p = `p${n}`;
+    const t = (m: number) => `2026-12-01T10:${String(n).padStart(2, '0')}:${m}0Z`;
+    items.push({
+      id: p,
+      kind: 'planner',
+      status: 'success',
+      nodes: [`n${n}`],
+      started: t(1),
+      finished: t(2),
+      run_url: run + n,
+    });
+    items.push({
+      id: `w${n}a`,
+      kind: 'worker',
+      status: n === 11 ? 'in_progress' : 'success',
+      nodes: [`n${n}`],
+      parent: p,
+      started: t(3),
+      run_url: run + n + '1',
+    });
+    items.push({
+      id: `w${n}b`,
+      kind: 'worker',
+      status: 'queued',
+      nodes: [`n${n}`],
+      parent: p,
+      started: t(4),
+    });
+    items.push({
+      id: `r${n}`,
+      kind: 'reviewer',
+      status: 'success',
+      nodes: [`n${n}`],
+      parent: `w${n}a`,
+      started: t(5),
+      finished: t(6),
+    });
+  }
+  await useBackend(page, { trail: { 'invocations.yaml': { items } } });
+  await page.goto('/r/acme/tbgwaf');
+  await page.locator('#tab-activity').click();
+  await expect(page.locator('.act-graph')).toHaveCount(10);
+  // newest activity first; root on the left, siblings stacked in one column
+  await expect(page.locator('.act-graph').first()).toHaveAttribute('data-root', 'p11');
+  const g = page.locator('.act-graph').first();
+  await expect(g.locator('.act-col')).toHaveCount(3);
+  await expect(g.locator('.act-col').nth(1).locator('.act-card')).toHaveCount(2);
+  await expect(g.locator('.act-card a').first()).toHaveAttribute('href', run + '11');
+  await expect(g.locator('[data-invocation="w11a"]')).toContainText('running');
+  await page.locator('.act-more').click();
+  await expect(page.locator('.act-graph')).toHaveCount(12);
 });

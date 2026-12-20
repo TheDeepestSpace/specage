@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { Hono, type Context, type Next } from 'hono';
@@ -18,12 +18,16 @@ import {
   parse,
   parseState,
   parseComments,
+  parseExamples,
   stringifyComments,
   mergeThreads,
   applyOp,
   CommentError,
   flatten,
   buildPlannerDispatch,
+  resolvePlannerAgent,
+  changedNodeIds,
+  upsertInvocation,
   parseYaml,
   QuestionsSchema,
   answerQuestion,
@@ -555,6 +559,7 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       thread_events: await f('thread-events.yaml'),
     });
     const { threads } = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
+    const ex = parseExamples(await github.getFile('examples.yaml', trailBranch(repo)));
     const working = state.work.items.filter((w) => w.state === 'in_progress');
     const runs = working.length ? await activePrs(`${owner}/${repo}`) : [];
     const active_nodes = [
@@ -567,9 +572,10 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     return c.json({
       ...state,
       active_nodes,
+      examples: ex.examples,
       threads: mergeThreads(threads, state.thread_events),
       report: null,
-      warnings: issues.map((i) => `${i.file} ${i.message}`),
+      warnings: [...issues.map((i) => `${i.file} ${i.message}`), ...ex.issues],
     });
   });
 
@@ -712,6 +718,37 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
   // Planner session for a saved spec commit: one dispatch_agent per successful save (a commit that lost
   // the race or failed lint never gets here). Failure is reported, not fatal: the spec is already committed
   // and the cursor stays put, so the next save's range (cursor..head) covers it.
+  const checkInPlanner = async (
+    path: string,
+    project: string,
+    id: string,
+    before: string | null,
+    after: string,
+  ) => {
+    let nodes: string[] = [];
+    try {
+      const old = before ? await github.getFile(path, before) : null;
+      const cur = await github.getFile(path, after);
+      nodes = changedNodeIds(parse(old ?? ''), parse(cur ?? ''));
+    } catch {
+      /* nodes are advisory; the card still shows */
+    }
+    for (let i = 0; i < 3; i++) {
+      try {
+        const text = await github.getFile('invocations.yaml', trailBranch(project));
+        await github.commitTrail(project, {
+          path: 'invocations.yaml',
+          content: upsertInvocation(text, { id, kind: 'planner', status: 'queued', nodes }),
+          message: `invocation: ${id} queued`,
+        });
+        return;
+      } catch (e) {
+        if (!(e instanceof Conflict)) throw e;
+      }
+    }
+    throw new Error(`check-in of ${id} lost the race 3 times`);
+  };
+
   const firePlanner = async (
     cfg: ReturnType<typeof ConfigSchema.parse>,
     owner: string,
@@ -719,15 +756,34 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
     after: string,
   ): Promise<'dispatched' | 'failed'> => {
     try {
+      const invocation = `inv-${randomUUID().slice(0, 8)}`;
+      const before = await github.getCursor(project);
+      // check-in first (queued until callback.yml checks it out) so a fast callback never precedes it;
+      // best effort: a missing card must not block the dispatch
+      try {
+        await checkInPlanner(cfg.spec_file, project, invocation, before, after);
+      } catch (e) {
+        console.error(
+          `planner check-in ${owner}/${project} ${invocation}: ${(e as Error).message}`,
+        );
+      }
+      let agent: { backend?: string; model?: string } = {};
+      try {
+        agent = resolvePlannerAgent(parse((await github.getFile(cfg.spec_file, after)) ?? ''));
+      } catch {
+        /* unreadable spec: fall back to config */
+      }
       const dispatch = buildPlannerDispatch({
         repo: cfg.repo ?? `${owner}/${project}`,
         data_repo: cfg.data_repo ?? env.dataRepo,
         specage_repo: env.specageRepo,
         prompt_ref: 'main',
         project,
-        before: await github.getCursor(project),
+        before,
         after,
-        backend: cfg.intern.backend,
+        backend: agent.backend ?? cfg.intern.backend,
+        ...(agent.model ? { model: agent.model } : {}),
+        invocation,
       });
       await github.dispatchAgent(cfg.intern.repo, cfg.intern.workflow, dispatch);
       db.audit('planner', `${owner}/${project}`, 'ok');

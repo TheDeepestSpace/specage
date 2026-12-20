@@ -7,6 +7,7 @@ import {
 } from '@specage/core/browser';
 import { api, ApiError } from './api.js';
 import { h } from './dom.js';
+import { showImage } from './imageviewer.js';
 
 export type ThreadFilter = 'open' | 'resolved' | 'all';
 
@@ -82,8 +83,23 @@ const toBase64 = (f: File) =>
     r.readAsDataURL(f);
   });
 
-const thumb = (i: Attached) =>
-  h('img', { class: 'thumb', alt: 'attached image', src: `data:${i.type};base64,${i.data}` });
+const thumb = (i: Attached) => {
+  const src = `data:${i.type};base64,${i.data}`;
+  const img = h('img', {
+    class: 'thumb',
+    alt: 'attached image',
+    src,
+    tabindex: '0',
+    onclick: () => showImage(src, img),
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        showImage(src, img);
+      }
+    },
+  });
+  return img;
+};
 
 export interface ThreadsCtx {
   repo: string;

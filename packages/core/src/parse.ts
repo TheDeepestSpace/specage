@@ -1,7 +1,7 @@
 import type { Diagnostic, Marker, Spec, SpecNode } from './model.js';
 import { normalize, sha12 } from './hash.js';
 
-export const MARKERS = ['constraint', 'impl', 'invariant', 'proof'] as const;
+export const MARKERS = ['constraint', 'impl', 'invariant', 'proof', 'example'] as const;
 export const PROOF_KINDS = ['video', 'screenshot', 'demo', 'snippet', 'transcript', 'walkthrough'];
 /** `$id` cross-reference inside statement text. */
 export const REF_RE = /(?<![\w$])\$([a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*)/g;
@@ -22,6 +22,7 @@ interface Raw {
 export function detectMarker(text: string): Marker | null {
   if (text.startsWith('?')) return { name: 'question' };
   if (text.startsWith('>later:')) return { name: 'later' };
+  if (/^!example(?=\s|$)/.test(text)) return { name: 'example' };
   const m = /^!([A-Za-z][\w-]*)(?:\s+([A-Za-z][\w-]*))?\s*:/.exec(text);
   if (m) {
     const name = m[1];
@@ -169,9 +170,11 @@ class Parser {
   }
 
   private parseStatement(parent: SpecNode | null, depth: number): SpecNode | null {
-    // variable declaration: `@name=` immediately followed by the statement
+    // variable declaration: `@name=` (spaces allowed before `=`) immediately followed by the statement
     let variable: string | undefined;
-    const decl = /^@([A-Za-z0-9]+)=/.exec(this.src.slice(this.pos, this.pos + 256));
+    const decl = /^@([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)[ \t]*=/.exec(
+      this.src.slice(this.pos, this.pos + 256),
+    );
     if (decl) {
       variable = decl[1];
       for (let i = 0; i < decl[0].length; i++) this.next();
@@ -281,7 +284,7 @@ export function computeSubtreeHashes(n: SpecNode): void {
 }
 
 /** `$name` candidate for a variable reference. */
-const VAR_REF_RE = /(?<![\w$])\$([A-Za-z0-9]+)(?![\w-])/g;
+const VAR_REF_RE = /(?<![\w$])\$([A-Za-z0-9]+(?:\.[A-Za-z0-9]+)*)(?![\w-])/g;
 
 /**
  * Resolve `$name` references against variables in scope. A variable declared

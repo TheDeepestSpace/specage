@@ -182,7 +182,7 @@ test('editor: in-editor spellcheck underlines misspellings on load, not ids/refs
   await expect(content).toContainText('Limit magazine');
   await expect(content).toHaveAttribute('spellcheck', 'false'); // native check is off; ours is `.cm-spell-error`
   await expect(content.locator('.cm-spec-id').first()).toBeVisible();
-  const before = await content.innerText();
+  const before = await content.textContent(); // textContent: trace badges are visibility-hidden off-cursor, innerText would skip them
   await page.locator('.cm-line', { hasText: 'Limit magazine' }).click();
   await page.keyboard.press('End');
   await page.keyboard.type(' mispelled');
@@ -193,7 +193,7 @@ test('editor: in-editor spellcheck underlines misspellings on load, not ids/refs
     .poll(async () => (await content.locator('.cm-spell-error').allInnerTexts()).join(''))
     .toBe('mispelled');
   await page.keyboard.press('Control+z');
-  expect(await content.innerText()).toBe(before);
+  expect(await content.textContent()).toBe(before);
 });
 
 test('GRAMMAR.md tab is rendered, read-only, and keeps spec edits', async () => {
@@ -293,6 +293,19 @@ test('save, then a conflict with a 3-way view and re-apply', async () => {
   await expect(page.locator('#conflict .chg').first()).toBeVisible();
   await page.locator('#reapply').click();
   await expect(page.locator('#status')).toContainText('Saved');
+});
+
+test('saved spec is a real commit on the sandbox data repo', () => {
+  const git = (...a: string[]) =>
+    execFileSync('git', ['--git-dir', '/tmp/specage-e2e/sandbox/data.git', ...a], {
+      encoding: 'utf8',
+    });
+  const log = git('log', '--format=%s', 'refs/heads/specages/r/spec').split('\n');
+  expect(log.length).toBeGreaterThan(2);
+  expect(log[0]).toMatch(/^spec/);
+  const spec = git('show', 'refs/heads/specages/r/spec:r.specage');
+  expect(spec).toContain('@shoot.mine;');
+  expect(spec).toContain('@shoot.mine2;');
 });
 
 test('add project: preview, step-up passkey assertion, then POST', async () => {
@@ -420,4 +433,47 @@ test('questions: top-level question can be withdrawn from the panel', async () =
   await expect(q.locator('.q-msg').last()).toContainText('Withdraw the issue.');
   await expect(q.locator('.q-msg').last()).toContainText('withdraw');
   await shot('questions-top-level-answered');
+});
+
+test('editor: !example toggle shares the statement row; opened box and img are rounded', async () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#4c8bf5"/><text x="20" y="65" fill="white" font-size="22">HUD screenshot</text></svg>';
+  await page.route('**/raw/**', (r) => r.fulfill({ contentType: 'image/svg+xml', body: svg }));
+  await page.route('**/api/r/o/r/state', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.examples = [
+      {
+        id: 'ex.shot',
+        hash: '0'.repeat(8),
+        path: 'shot.png',
+        commit: 'abcdef1',
+        kind: 'image',
+        url: 'https://github.com/o/r/blob/abcdef1/shot.png',
+      },
+    ];
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto('/r/o/r');
+  await expect(page.locator('.cm-content')).toContainText('Limit magazine');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('!example: a screenshot of the HUD @ex.shot;');
+  const summary = page.locator('details.example > summary');
+  await expect(summary).toBeVisible();
+  const line = page.locator('.cm-line', { hasText: '!example: a screenshot' });
+  const [s, l] = [await summary.boundingBox(), await line.boundingBox()];
+  // same row: the summary's vertical extent overlaps the line's and tops are close
+  expect(Math.abs(s!.y - l!.y)).toBeLessThan(l!.height);
+  expect(s!.y + s!.height).toBeLessThanOrEqual(l!.y + l!.height + 2);
+  await summary.click();
+  const box = page.locator('details.example .example-box');
+  const img = page.locator('details.example img');
+  await expect(img).toBeVisible();
+  for (const el of [box, img]) {
+    const r = await el.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
+    expect(r).toBeGreaterThan(0);
+  }
+  await page.screenshot({ path: '/tmp/specage-e2e/example-dropdown.png' });
 });

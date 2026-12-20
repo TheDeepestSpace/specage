@@ -159,6 +159,8 @@ export const InvocationSchema = z.object({
   status: z.enum(['queued', 'in_progress', 'success', 'failure']),
   /** spec node ids the dispatch is part of */
   nodes: z.array(z.string()).default([]),
+  /** id of the invocation that dispatched this one (absent on planner roots) */
+  parent: z.string().optional(),
   run_url: z.string().optional(),
   started: z.string().optional(),
   finished: z.string().optional(),
@@ -198,6 +200,28 @@ export const ThreadSchema = z.object({
   resolved_at: z.string().optional(),
 });
 export const CommentsFileSchema = z.object({ threads: z.array(ThreadSchema).default([]) });
+/**
+ * Example-artifact index (`examples.yaml` on the trail branch): one entry per `!example` statement,
+ * written by automation from the implementing PR's `Example:` lines.
+ */
+export const ExampleArtifactSchema = z.object({
+  /** the `!example` statement id and the statement hash the artifact was made for */
+  id: z.string(),
+  hash: Hash,
+  /** artifact path in the project repo, pinned to a commit */
+  path: z.string(),
+  commit: z.string().regex(/^[0-9a-f]{7,40}$/),
+  kind: z.enum(['text', 'image', 'gif']),
+  /** https link to the artifact source (blob URL; for image/gif it must render in an <img>) */
+  url: z.string().regex(/^https:\/\//),
+  /** inline content, text artifacts only */
+  text: z.string().optional(),
+});
+export const ExamplesFileSchema = z.object({
+  examples: z.array(ExampleArtifactSchema).default([]),
+});
+export type ExampleArtifact = z.infer<typeof ExampleArtifactSchema>;
+
 export type Comment = z.infer<typeof CommentSchema>;
 export type Thread = z.infer<typeof ThreadSchema>;
 

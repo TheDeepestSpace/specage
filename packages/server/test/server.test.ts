@@ -5,6 +5,7 @@ import { RealGitHub, ALLOWED } from '../src/github.js';
 import { seal, unseal } from '../src/seal.js';
 import { challengeText, verifySshsig, signupNamespace, SshsigError } from '../src/sshsig.js';
 import { loadEnv } from '../src/env.js';
+import { trailBranch } from '../src/github.js';
 import { evaluateSetup } from '../src/setup.js';
 import { FakeGitHub, ORIGIN, SPEC0, SoftAuthenticator, harness, sshKey } from './helpers.js';
 import { generateKeyPairSync } from 'node:crypto';
@@ -204,6 +205,36 @@ describe('planner dispatch', () => {
     await h.req('PUT', '/api/r/o/r/spec', { content: SPEC0, base_sha: base });
     await h.req('PUT', '/api/r/o/r/spec', { content: 'a @x; b @x;\n', base_sha: j.head_sha });
     expect(h.github.dispatches).toHaveLength(1);
+  });
+  it('pins backend/model from the planner agent block, following spec edits', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const spec = (m: string) =>
+      `planner agent { @backend = claude; @model = ${m}; is dispatched; };\n`;
+    let base = h.github.head().sha;
+    let r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: spec('claude-opus-5-5'),
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    base = ((await r.json()) as any).head_sha;
+    r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: spec('claude-sonnet-5-5'),
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    const d = h.github.dispatches.map((x: any) => x.dispatch);
+    expect(d[0]).toMatchObject({ backend: 'claude', model: 'claude-opus-5-5' });
+    expect(d[1]).toMatchObject({ backend: 'claude', model: 'claude-sonnet-5-5' });
+  });
+  it('omits model when the spec declares none', async () => {
+    const h = harness();
+    await h.signup(auth());
+    await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: h.github.head().sha,
+    });
+    expect((h.github.dispatches[0].dispatch as any).model).toBeUndefined();
   });
   it('keeps the save when the dispatch fails', async () => {
     const h = harness();
@@ -834,5 +865,42 @@ describe('auto-merge setup detection', () => {
     expect((await get('path=src/a.ts&commit=main')).status).toBe(400);
     expect((await get(`path=../x&commit=${sha}`)).status).toBe(400);
     expect((await get(`path=src/b.ts&commit=${sha}`)).status).toBe(404);
+  });
+});
+
+describe('planner invocation check-in', () => {
+  it('adds an inv-* id to the context and a queued card on the changed nodes', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    const ctx = (h.github.dispatches[0].dispatch as any).context;
+    expect(ctx.invocation).toMatch(/^inv-/);
+    expect(ctx.invocation_kind).toBe('planner');
+    const y = YAML.parse(h.github.files[`${trailBranch('r')}:invocations.yaml`]);
+    expect(y.items).toHaveLength(1);
+    expect(y.items[0]).toMatchObject({ id: ctx.invocation, kind: 'planner', status: 'queued' });
+    expect(y.items[0].nodes).toContain('n');
+  });
+  it('still dispatches when the check-in fails', async () => {
+    const h = harness();
+    await h.signup(auth());
+    const base = h.github.head().sha;
+    h.github.cursor = base;
+    h.github.commitTrail = async () => {
+      throw new Error('boom');
+    };
+    const r = await h.req('PUT', '/api/r/o/r/spec', {
+      content: SPEC0 + 'New @n;\n',
+      base_sha: base,
+    });
+    expect(r.status).toBe(200);
+    expect(((await r.json()) as any).planner).toBe('dispatched');
+    expect(h.github.dispatches).toHaveLength(1);
   });
 });

@@ -33,7 +33,7 @@ export function lint(spec: Spec, state?: LintState): Diagnostic[] {
     if (!n.derived && retired.has(n.id))
       push('E004', 'error', `ID "${n.id}" was retired and cannot be reused`, n);
     for (const r of n.refs) {
-      if (!ids.has(r)) push('W107', 'warn', `unresolved reference "$${r}"`, n);
+      if (!ids.has(r)) push('E007', 'error', `unresolved reference "$${r}"`, n);
       else if (r === n.id) push('W108', 'warn', `statement references itself ("$${r}")`, n);
     }
     if (n.marker?.unknown) push('E005', 'error', `unknown marker "${n.marker.name}"`, n);
