@@ -297,14 +297,14 @@ describe('$id references', () => {
     const n = flatten(parse('see $a.b, $a.b and $c-d. @z;'));
     expect(n[0].refs).toEqual(['a.b', 'c-d']);
   });
-  it('W107 unresolved, W108 self', () => {
+  it('E007 unresolved, W108 self', () => {
     const codes = lint(parse('x $nope @a; y $b @b;')).map((d) => d.code);
-    expect(codes).toContain('W107');
+    expect(codes).toContain('E007');
     expect(codes).toContain('W108');
-    expect(lint(parse(src)).map((d) => d.code)).not.toContain('W107');
+    expect(lint(parse(src)).map((d) => d.code)).not.toContain('E007');
   });
   it('resolves explicit ids only; refs to derived names warn', () => {
-    expect(lint(parse('a b c; see $s-12345678 @r;')).map((d) => d.code)).toContain('W107');
+    expect(lint(parse('a b c; see $s-12345678 @r;')).map((d) => d.code)).toContain('E007');
   });
   it('flags transitive dependents of changed statements', () => {
     const o = 'a @a; uses $a @b; uses $b @c; other @d;';

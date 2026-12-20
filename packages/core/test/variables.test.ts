@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { flatten, parse } from '../src/index.js';
+import { flatten, lint, parse } from '../src/index.js';
 
 const byText = (src: string, t: string) => {
   const n = flatten(parse(src)).find((x) => x.text.startsWith(t));
@@ -87,5 +87,21 @@ describe('variables', () => {
     const s = 'blk { @x.y=1; in $x.y; }; out $x.y;';
     expect(byText(s, 'in').varRefs).toEqual(['x.y']);
     expect(byText(s, 'out').varRefs).toBeUndefined();
+  });
+
+  describe('unknown references', () => {
+    const lintCodes = (src: string) => lint(parse(src)).filter((d) => d.code === 'E007');
+    it('unknown name is an error', () => {
+      const d = lintCodes('see $nope;');
+      expect(d).toHaveLength(1);
+      expect(d[0].level).toBe('error');
+    });
+    it('variable declared in a sibling scope is unknown', () => {
+      expect(lintCodes('a { @v=x; }; b { use $v; };')).toHaveLength(1);
+    });
+    it('known variable and known id do not error', () => {
+      expect(lintCodes('@v=x; use $v;')).toEqual([]);
+      expect(lintCodes('a @a-1; see $a-1;')).toEqual([]);
+    });
   });
 });
