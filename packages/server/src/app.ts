@@ -558,7 +558,9 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       questions: await f('questions.yaml'),
       thread_events: await f('thread-events.yaml'),
     });
-    const { threads } = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
+    const cm = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
+    if (cm.issues.length)
+      console.error(`state ${owner}/${repo}: ${COMMENTS_FILE} invalid: ${cm.issues.join('; ')}`);
     const ex = parseExamples(await github.getFile('examples.yaml', trailBranch(repo)));
     const working = state.work.items.filter((w) => w.state === 'in_progress');
     const runs = working.length ? await activePrs(`${owner}/${repo}`) : [];
@@ -573,9 +575,9 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       ...state,
       active_nodes,
       examples: ex.examples,
-      threads: mergeThreads(threads, state.thread_events),
+      threads: mergeThreads(cm.threads, state.thread_events),
       report: null,
-      warnings: [...issues.map((i) => `${i.file} ${i.message}`), ...ex.issues],
+      warnings: [...issues.map((i) => `${i.file} ${i.message}`), ...ex.issues, ...cm.issues],
     });
   });
 
@@ -625,7 +627,8 @@ export function createApp({ env, db, github, now = Date.now }: Deps) {
       const hashes: Record<string, string> = {};
       for (const n of flatten(parse(specText))) if (n.id) hashes[n.id] = n.hash;
       const cur = parseComments(await github.getFile(COMMENTS_FILE, specBranch(repo)));
-      if (cur.issues.length) return c.json({ error: 'comments.yaml is invalid' }, 422);
+      if (cur.issues.length)
+        return c.json({ error: `comments.yaml is invalid: ${cur.issues.join('; ')}` }, 422);
       let next;
       try {
         next = applyOp(cur.threads, clean, author, new Date(now()).toISOString(), hashes);

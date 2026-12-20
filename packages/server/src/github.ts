@@ -104,6 +104,11 @@ export const ALLOWED: { method: string; auth: 'jwt' | 'install'; re: RegExp }[] 
     auth: 'install',
     re: new RegExp(`^/repos/${SEG}/${SEG}/git/ref/(heads|tags|specage/dispatched)/[^?]+$`),
   },
+  {
+    method: 'GET',
+    auth: 'install',
+    re: new RegExp(`^/repos/${SEG}/${SEG}/git/blobs/[0-9a-f]{40}$`),
+  },
   { method: 'GET', auth: 'install', re: /^\/installation\/repositories\?per_page=\d+$/ },
   { method: 'GET', auth: 'install', re: new RegExp(`^/repos/${SEG}/${SEG}$`) },
   { method: 'POST', auth: 'install', re: new RegExp(`^/repos/${SEG}/${SEG}/labels$`) },
@@ -345,7 +350,23 @@ export class RealGitHub implements GitHub {
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(`GitHub ${r.status}`);
     const j = (await r.json()) as any;
-    return Buffer.from(j.content, 'base64').toString('utf8');
+    return this.decodeContent(j, (sha) => this.repoReq('GET', `/git/blobs/${sha}`));
+  }
+
+  /**
+   * Decode a contents-API file response. For files over 1 MB the contents API answers with
+   * `encoding: "none"` and empty `content` — silently treating that as an empty file loses the
+   * data (e.g. a comments.yaml past 1 MB read as "no threads"), so fetch the git blob instead
+   * (works up to 100 MB).
+   */
+  private async decodeContent(
+    j: { content: string; encoding?: string; sha: string },
+    blob: (sha: string) => Promise<Response>,
+  ): Promise<string> {
+    if (j.encoding !== 'none') return Buffer.from(j.content, 'base64').toString('utf8');
+    const r = await blob(j.sha);
+    if (!r.ok) throw new Error(`GitHub ${r.status}`);
+    return Buffer.from(((await r.json()) as any).content, 'base64').toString('utf8');
   }
 
   async getRef(ref: string): Promise<string | null> {
@@ -386,7 +407,8 @@ export class RealGitHub implements GitHub {
     if (r.status === 404 || r.status === 403) return null;
     if (!r.ok) throw new Error(`GitHub ${r.status}`);
     const j = (await r.json()) as any;
-    return typeof j.content === 'string' ? Buffer.from(j.content, 'base64').toString('utf8') : null;
+    if (typeof j.content !== 'string') return null;
+    return this.decodeContent(j, (s) => this.wideReq('GET', `/repos/${repo}/git/blobs/${s}`));
   }
 
   async getMergeFacts(repo: string, branch: string): Promise<MergeFacts> {
