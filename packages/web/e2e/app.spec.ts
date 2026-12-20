@@ -434,3 +434,46 @@ test('questions: top-level question can be withdrawn from the panel', async () =
   await expect(q.locator('.q-msg').last()).toContainText('withdraw');
   await shot('questions-top-level-answered');
 });
+
+test('editor: !example toggle shares the statement row; opened box and img are rounded', async () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><rect width="240" height="120" fill="#4c8bf5"/><text x="20" y="65" fill="white" font-size="22">HUD screenshot</text></svg>';
+  await page.route('**/raw/**', (r) => r.fulfill({ contentType: 'image/svg+xml', body: svg }));
+  await page.route('**/api/r/o/r/state', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    body.examples = [
+      {
+        id: 'ex.shot',
+        hash: '0'.repeat(8),
+        path: 'shot.png',
+        commit: 'abcdef1',
+        kind: 'image',
+        url: 'https://github.com/o/r/blob/abcdef1/shot.png',
+      },
+    ];
+    await route.fulfill({ response: res, json: body });
+  });
+  await page.goto('/r/o/r');
+  await expect(page.locator('.cm-content')).toContainText('Limit magazine');
+  await page.locator('.cm-content').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('!example: a screenshot of the HUD @ex.shot;');
+  const summary = page.locator('details.example > summary');
+  await expect(summary).toBeVisible();
+  const line = page.locator('.cm-line', { hasText: '!example: a screenshot' });
+  const [s, l] = [await summary.boundingBox(), await line.boundingBox()];
+  // same row: the summary's vertical extent overlaps the line's and tops are close
+  expect(Math.abs(s!.y - l!.y)).toBeLessThan(l!.height);
+  expect(s!.y + s!.height).toBeLessThanOrEqual(l!.y + l!.height + 2);
+  await summary.click();
+  const box = page.locator('details.example .example-box');
+  const img = page.locator('details.example img');
+  await expect(img).toBeVisible();
+  for (const el of [box, img]) {
+    const r = await el.evaluate((e) => parseFloat(getComputedStyle(e).borderTopLeftRadius));
+    expect(r).toBeGreaterThan(0);
+  }
+  await page.screenshot({ path: '/tmp/specage-e2e/example-dropdown.png' });
+});
