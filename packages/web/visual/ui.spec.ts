@@ -544,6 +544,21 @@ test('activity tab: graphs of dispatch runs, 10 by default', async ({ page }) =>
   const g = page.locator('.act-graph').first();
   await expect(g.locator('.act-col')).toHaveCount(3);
   await expect(g.locator('.act-col').nth(1).locator('.act-card')).toHaveCount(2);
+  // a visible connector from each invoking run to its child
+  const edges = g.locator('path.act-edge');
+  await expect(edges).toHaveCount((await g.locator('.act-card').count()) - 1);
+  for (const e of await edges.all()) {
+    const from = await g
+      .locator(`[data-invocation="${await e.getAttribute('data-from')}"]`)
+      .boundingBox();
+    const to = await g
+      .locator(`[data-invocation="${await e.getAttribute('data-to')}"]`)
+      .boundingBox();
+    const box = await e.boundingBox();
+    expect(box!.width).toBeGreaterThan(5);
+    expect(box!.x).toBeGreaterThanOrEqual(from!.x + from!.width - 6);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(to!.x + 6);
+  }
   await expect(g.locator('.act-card a').first()).toHaveAttribute('href', run + '11');
   await expect(g.locator('[data-invocation="w11a"]')).toContainText('running');
   await page.locator('.act-more').click();
