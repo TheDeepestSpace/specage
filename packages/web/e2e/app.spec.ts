@@ -462,6 +462,9 @@ test('editor: !example fold icon in the gutter, closed by default; opened box an
   await page.keyboard.type('!example: a screenshot of the HUD @ex.shot;');
   const fold = page.locator('.cm-example-fold');
   await expect(fold).toBeVisible();
+  // same gutter element (single fold column) as the scope folds
+  await expect(page.locator('.cm-gutter.cm-foldGutter')).toHaveCount(1);
+  await expect(page.locator('.cm-gutter.cm-foldGutter .cm-example-fold')).toHaveCount(1);
   await expect(page.locator('div.example')).toHaveCount(0); // closed by default
   await page.screenshot({ path: '/tmp/specage-e2e/example-closed.png' });
   await fold.click();

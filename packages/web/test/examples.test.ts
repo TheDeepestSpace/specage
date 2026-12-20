@@ -80,8 +80,12 @@ describe('example fold wiring', () => {
   it('uses a gutter marker on the statement first line, no inline details', () => {
     expect(src).toMatch(/first: f/);
     expect(src).toMatch(
-      /lineAt\(line\.from\)\.number;\s*const x = exampleNodes\(view\.state\)\.find\(\(e\) => e\.first === ln\)/,
+      /lineAt\(from\)\.number;\s*return exampleNodes\(view\.state\)\.find\(\(e\) => e\.first === ln\)/,
     );
+    // single fold column shared with scope folds; scope fold takes precedence
+    expect(src).not.toMatch(/cm-example-gutter/);
+    expect(src).not.toMatch(/\bfoldGutter\(/);
+    expect(src).toMatch(/class: 'cm-foldGutter'/);
     expect(src).not.toMatch(/<details|'details'/);
   });
   it('starts closed: open set is empty on creation', () => {
