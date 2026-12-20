@@ -317,7 +317,7 @@ export function cmdExample(a: Args): number {
   return 0;
 }
 
-/** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <trail checkout>] */
+/** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--parent <inv>] [--state-dir <trail checkout>] */
 export function cmdInvocation(a: Args): number {
   const id = str(a, 'id');
   const status = str(a, 'status');
@@ -335,6 +335,7 @@ export function cmdInvocation(a: Args): number {
       kind,
       nodes: str(a, 'nodes')?.split(',').filter(Boolean),
       runUrl: str(a, 'run-url'),
+      parent: str(a, 'parent'),
     });
   } catch (e) {
     throw new CliError((e as Error).message);
@@ -564,6 +565,7 @@ export function cmdOutbox(a: Args): number {
           status: 'queued',
           kind: invocationKind(implement ? 'implement' : 'amend'),
           nodes: entry.spec_ids.map((s) => s.split('@')[0]),
+          parent: str(a, 'parent'),
         });
         if (unfired)
           writeFileSync(
@@ -669,6 +671,7 @@ export function cmdCallback(a: Args): number {
               : ctx.kind,
           ),
           nodes: ctx.spec_ids.map((s) => s.split('@')[0]),
+          parent: ctx.invocation,
         });
     }
   } else if (stateDir && !setWorkState(stateDir, at, d.state))

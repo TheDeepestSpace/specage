@@ -159,6 +159,8 @@ export const InvocationSchema = z.object({
   status: z.enum(['queued', 'in_progress', 'success', 'failure']),
   /** spec node ids the dispatch is part of */
   nodes: z.array(z.string()).default([]),
+  /** id of the invocation that dispatched this one (absent on planner roots) */
+  parent: z.string().optional(),
   run_url: z.string().optional(),
   started: z.string().optional(),
   finished: z.string().optional(),
