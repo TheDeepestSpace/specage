@@ -1,5 +1,5 @@
 import type { Spec } from './model.js';
-import { indexById } from './parse.js';
+import { flatten, indexById } from './parse.js';
 import { anchorQuestion } from './questions.js';
 import type { OutboxEntry, Question, Work } from './schemas.js';
 
@@ -47,6 +47,15 @@ export function reanchorQuestions(
   return { questions, changed };
 }
 
+/** Ids of leaves carrying the `!todo` marker. */
+export function todoIds(spec: Spec): Set<string> {
+  return new Set(
+    flatten(spec)
+      .filter((n) => n.marker?.name === 'todo')
+      .map((n) => n.id),
+  );
+}
+
 export interface UndispatchedItem {
   issue: number;
   work_id: string;
@@ -69,11 +78,14 @@ export function undispatchedItems(
   const queued = new Set(outbox.map((e) => e.target));
   const gated = new Set(questions.filter((q) => q.state === 'open' && q.issue).map((q) => q.issue));
   const out: UndispatchedItem[] = [];
+  const todo = todoIds(spec);
   for (const w of work.items) {
     if (w.state !== 'filed' || !w.issue || w.pr) continue;
     if (queued.has(w.issue) || gated.has(w.issue)) continue;
     const claims = Object.entries(w.claims).filter(([, c]) => c.status === 'pending');
     if (!claims.length) continue;
+    // a `!todo` leaf is planned but never dispatched; it holds the whole issue
+    if (Object.keys(w.claims).some((id) => todo.has(id))) continue;
     if (!claims.every(([id, c]) => idx.get(id)?.hash === c.hash)) continue;
     out.push({
       issue: w.issue,

@@ -191,6 +191,10 @@ details.block > :not(summary) {
 .mk-question {
   border-color: var(--c-in_progress);
 }
+.mk-todo {
+  border-style: dotted;
+  opacity: 0.8;
+}
 .mk-later {
   border-style: dashed;
   opacity: 0.8;

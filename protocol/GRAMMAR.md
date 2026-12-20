@@ -51,6 +51,7 @@ First token of a leaf's text. Blocks carry none in v0.
 | `!impl:` | Pins how something is built |
 | `!invariant:` | Must hold for all inputs |
 | `!example <description>` | (no colon) The implementing agent must submit an artifact (text, image or gif) matching the description, preserved in the project repo; shown as a dropdown under the line. |
+| `!todo <statement>` | (no colon) Planned, never dispatched. The planner takes the statement into account and may file an issue for it, but nothing implements it until the marker is removed. Needs words after it. |
 | `!proof <kind>:` | The human must see this artifact before a PR touching the parent subtree merges. Kinds: video, screenshot, demo, snippet, transcript, walkthrough |
 | `?` | Open question or undecided. Don't implement it |
 | `>later:` | Known follow-up. Don't build it until the marker is removed |
@@ -91,5 +92,6 @@ Remove the `<-` clause after one dispatch has consumed it.
 | W106 | warn | Marker on a block (ignored) |
 | E007 | error | `$name` matches neither a variable in scope nor an existing ID |
 | W108 | warn | Statement references itself |
+| E008 | error | `!todo` with no words after it |
 
 Run `specage lint <file>`; add `--json` for machine output.
