@@ -673,6 +673,17 @@ body .cm-tooltip.cm-tooltip-autocomplete {
   border-left-color: var(--c-verified, #3a3);
   opacity: 0.75;
 }
+.thread-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin: 0.3rem 0;
+}
+.thread-actions > textarea,
+.thread-actions > .thumbs {
+  flex: 1 0 100%;
+}
 .thread-head,
 .cmeta {
   font-size: 0.75rem;
