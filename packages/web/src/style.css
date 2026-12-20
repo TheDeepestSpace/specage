@@ -956,6 +956,7 @@ div.example pre {
   padding: 0.5rem 1rem 2rem;
 }
 .act-graph {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 2rem;
@@ -970,4 +971,18 @@ div.example pre {
 }
 .act-card {
   white-space: nowrap;
+}
+svg.act-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.act-edge {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.act-col {
+  position: relative;
 }

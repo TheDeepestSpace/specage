@@ -82,6 +82,37 @@ const KIND: Record<Invocation['kind'], string> = {
   conflict_resolver: 'conflict resolver',
 };
 
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** Draw a connector from each parent card to its child card (`Graph.edges`) in an `.act-graph`. */
+export function drawEdges(graph: HTMLElement, edges: Record<string, string>): void {
+  graph.querySelector('svg.act-edges')?.remove();
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('class', 'act-edges');
+  const box = graph.getBoundingClientRect();
+  const card = (id: string) =>
+    graph.querySelector<HTMLElement>(`[data-invocation="${CSS.escape(id)}"]`);
+  svg.setAttribute('width', String(graph.scrollWidth));
+  svg.setAttribute('height', String(graph.scrollHeight));
+  for (const [child, parent] of Object.entries(edges)) {
+    const a = card(parent)?.getBoundingClientRect();
+    const b = card(child)?.getBoundingClientRect();
+    if (!a || !b) continue;
+    const x1 = a.right - box.left + graph.scrollLeft;
+    const y1 = a.top + a.height / 2 - box.top + graph.scrollTop;
+    const x2 = b.left - box.left + graph.scrollLeft;
+    const y2 = b.top + b.height / 2 - box.top + graph.scrollTop;
+    const mx = (x1 + x2) / 2;
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('class', 'act-edge');
+    path.setAttribute('data-from', parent);
+    path.setAttribute('data-to', child);
+    path.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`);
+    svg.append(path);
+  }
+  graph.prepend(svg);
+}
+
 const isRunning = (i: Invocation) => i.status === 'queued' || i.status === 'in_progress';
 
 /** The Activity tab body. Re-render on every state update; `expanded` is kept by the caller. */
@@ -118,7 +149,11 @@ export function renderActivity(
         }),
       ),
     );
-    el.append(h('div', { class: 'act-graph', 'data-root': g.root }, ...cols));
+    const gel = h('div', { class: 'act-graph', 'data-root': g.root }, ...cols);
+    el.append(gel);
+    // positions need layout: draw once attached, and again whenever the graph resizes
+    if (typeof ResizeObserver !== 'undefined')
+      new ResizeObserver(() => drawEdges(gel, g.edges)).observe(gel);
   }
   if (graphs.length > shown.length) {
     const b = h(
