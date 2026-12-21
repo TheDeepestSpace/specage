@@ -482,9 +482,10 @@ export async function renderEditor(root: HTMLElement, repo: string) {
   }
   const scopeFoldAt = (st: EditorState, line: { from: number; to: number }) => {
     let folded: { from: number; to: number } | null = null;
-    foldedRanges(st).between(line.to, st.doc.length, (f, t) => {
-      if (f === line.to) folded = { from: f, to: t };
-      return false;
+    // Gutter `line` is a block: when folded it spans the whole folded range,
+    // so `line.to` is the fold's end. Match a fold starting within the block.
+    foldedRanges(st).between(line.from, line.to, (f, t) => {
+      if (f >= line.from && f <= line.to && !folded) folded = { from: f, to: t };
     });
     if (folded) return { folded: true, range: folded as { from: number; to: number } };
     const r = foldable(st, line.from, line.to);

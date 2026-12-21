@@ -93,4 +93,8 @@ describe('example fold wiring', () => {
       /StateField\.define<ReadonlySet<string>>\(\{\s*create: \(\) => new Set\(\)/,
     );
   });
+  it('finds a folded scope by start within the gutter block (unfold works)', () => {
+    expect(src).toMatch(/between\(line\.from, line\.to,/);
+    expect(src).not.toMatch(/between\(line\.to, st\.doc\.length/);
+  });
 });
