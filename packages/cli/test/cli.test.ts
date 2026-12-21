@@ -697,6 +697,39 @@ describe('!todo dispatch gating', () => {
   });
 });
 
+describe('spec ref lookup', () => {
+  it('ignores the .specage/ config directory when finding the spec file at a ref', () => {
+    const d = tmp();
+    git(d, 'init', '-q');
+    mkdirSync(join(d, '.specage'));
+    writeFileSync(join(d, '.specage/config.yaml'), 'project: p\n');
+    writeFileSync(join(d, 'p.specage'), 'Lone @z;\n');
+    git(d, 'add', '.');
+    git(d, 'commit', '-qm', 'spec');
+    mkdirSync(join(d, 'outbox'));
+    const f = run([
+      'outbox',
+      'fire',
+      '--unfired',
+      '--intern',
+      'o/i',
+      '--project',
+      'p',
+      '--data-repo',
+      'o/data',
+      '--repo',
+      'o/calc',
+      '--cwd',
+      d,
+      '--spec',
+      'HEAD',
+      '--dry-run',
+    ]);
+    expect(f.err).not.toContain('cannot find a single .specage file');
+    expect(f.code).toBe(0);
+  });
+});
+
 describe('threads pending', () => {
   it('lists unanswered threads and drops answered ones', () => {
     const d = tmp();
