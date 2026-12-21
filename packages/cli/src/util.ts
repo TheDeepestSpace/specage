@@ -90,9 +90,11 @@ export function cursorTag(before?: string, cwd?: string, project?: string): stri
 
 export function specFileAt(ref: string, hint: string | undefined, cwd?: string): string {
   if (hint) return hint;
-  const files = git(['ls-tree', '--name-only', ref], cwd)
+  // blobs only: the `.specage/` config directory also ends in `.specage`
+  const files = git(['ls-tree', ref], cwd)
     .split('\n')
-    .filter((f) => f.endsWith('.specage'));
+    .map((l) => /^\d+ blob \w+\t(.+)$/.exec(l)?.[1])
+    .filter((f): f is string => !!f && f.endsWith('.specage'));
   if (files.length !== 1) throw new CliError(`cannot find a single .specage file at ${ref}`, 3);
   return files[0];
 }
