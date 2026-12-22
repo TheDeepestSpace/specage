@@ -11,3 +11,18 @@
 6. Visit `/signup`, sign the challenge with the owner key, create the passkey.
 
 Local UI work without GitHub: `npm run build && npm run dev:fake` (real server, in-memory GitHub, dev-only).
+
+## Dispatch invocation cards (external dispatchers)
+
+Every dispatch is one card in `invocations.yaml` on the trail branch. `callback.yml` checks out any dispatch whose
+context carries `invocation` (kind from `invocation_kind`). The review dispatch is fired by the-intern's webhook, not by
+this repo, so its dispatcher checks the reviewer in and out itself:
+
+```
+specage invocation --id <inv> --kind reviewer --nodes <spec ids> --status queued   --state-dir <trail checkout>
+specage invocation --id <inv> --kind reviewer --status running                      # alias of in_progress
+specage invocation --id <inv> --status done|failure                                  # done = success
+```
+
+Commit and push the trail checkout (`specage state commit`) after each call. If the review dispatch context includes
+`invocation`, `callback.yml` does the final check-out.

@@ -321,7 +321,9 @@ export function cmdExample(a: Args): number {
 /** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--parent <inv>] [--state-dir <trail checkout>] */
 export function cmdInvocation(a: Args): number {
   const id = str(a, 'id');
-  const status = str(a, 'status');
+  // `running` / `done` are accepted for external dispatchers (e.g. reviewer check-in)
+  const status =
+    { running: 'in_progress', done: 'success' }[str(a, 'status') ?? ''] ?? str(a, 'status');
   if (!id || !status || !['queued', 'in_progress', 'success', 'failure'].includes(status))
     throw new CliError(
       'usage: specage invocation --id <id> --status queued|in_progress|success|failure [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <dir>]',

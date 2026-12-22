@@ -828,6 +828,50 @@ describe('example add', () => {
   });
 });
 
+describe('reviewer invocation cards', () => {
+  it('lists reviewer next to the other kinds via the CLI (running/done aliases)', async () => {
+    const { setInvocation } = await import('../src/callback.js');
+    const { cmdInvocation } = await import('../src/commands.js');
+    const dir = mkdtempSync(join(tmpdir(), 'inv-'));
+    setInvocation(dir, { id: 'w1', kind: 'worker', status: 'success', nodes: ['a'] });
+    const call = (status: string) =>
+      cmdInvocation({
+        _: [],
+        flags: { id: 'rv1', kind: 'reviewer', status, nodes: 'a', 'state-dir': dir },
+      } as any);
+    expect(call('queued')).toBe(0);
+    expect(call('running')).toBe(0);
+    let y = YAML.parse(readFileSync(join(dir, 'invocations.yaml'), 'utf8'));
+    expect(y.items.find((i: any) => i.id === 'rv1')).toMatchObject({
+      kind: 'reviewer',
+      status: 'in_progress',
+    });
+    expect(call('done')).toBe(0);
+    y = YAML.parse(readFileSync(join(dir, 'invocations.yaml'), 'utf8'));
+    expect(y.items.map((i: any) => [i.kind, i.status])).toEqual([
+      ['worker', 'success'],
+      ['reviewer', 'success'],
+    ]);
+    expect(y.items[1].finished).toBeTruthy();
+  });
+
+  it('review dispatch context carries invocation_kind reviewer', async () => {
+    const { buildDispatch } = await import('../src/dispatch.js');
+    const d: any = buildDispatch({
+      kind: 'review',
+      repo: 'o/r',
+      data_repo: 'o/d',
+      specage_repo: 'o/s',
+      prompt_ref: 'main',
+      project: 'p',
+      spec_ids: ['a@000000000000'],
+      pr: 3,
+      invocation: 'inv-9',
+    });
+    expect(d.context).toMatchObject({ invocation: 'inv-9', invocation_kind: 'reviewer' });
+  });
+});
+
 describe('invocation kinds in dispatch context', () => {
   it('maps every kind to its invocation kind', async () => {
     const { buildDispatch, invocationKind } = await import('../src/dispatch.js');
