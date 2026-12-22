@@ -18,3 +18,11 @@ describe('specSegments', () => {
     });
   });
 });
+
+describe('meta directive highlight', () => {
+  it('tokenises !!name as cm-spec-meta, not marker', () => {
+    const segs = specSegments('!!proof screenshots;\n!todo x;');
+    expect(segs.find((s) => s.cls === 'cm-spec-meta')?.text).toBe('!!proof');
+    expect(segs.filter((s) => s.cls === 'cm-spec-marker').map((s) => s.text)).toEqual(['!todo']);
+  });
+});

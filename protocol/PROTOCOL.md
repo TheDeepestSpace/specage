@@ -68,7 +68,7 @@ Chosen by `policy.yaml`, not by your judgment. You only classify.
 ## Grouping and filing
 
 - Group gap nodes into one issue when they share a block and a code area, or only make sense together.
-- Issue body has a generated **Spec** section: each claimed leaf's current text, `id@hash`, and the spec commit SHA. List any `!constraint` / `!impl` / `!invariant` leaves in the same subtree as binding context, plus existing evidence.
+- Issue body has a generated **Spec** section: each claimed leaf's current text, `id@hash`, and the spec commit SHA. List any `!constraint` / `!impl` / `!invariant` leaves in the same subtree as binding context, plus existing evidence. List spec-wide meta directives (`!!proof ...`) under a "Spec-wide" heading.
 - Enrich each body before filing, from read-only exploration of the code repo: relevant files/areas, existing patterns, concrete acceptance criteria and edge cases, required tests (plus screenshots for UI changes). Quote the claimed spec text verbatim in the Spec section; enrichment must not change spec intent. Keep it bounded (short bullets) and keep the `Spec:` trailer instructions. `buildIssueBody` in `@specage/core` produces this layout.
 - `!todo <statement>` leaves are reconciled like normal statements (discovery, grouping, filing with `--label specage`), but never write an `implement` outbox entry for them. `specage plan undispatched --write` skips any issue claiming one, and `specage outbox fire --spec <ref>` holds `implement` entries claiming one. An issue that groups a `!todo` leaf with normal leaves is held whole. When the marker is removed the claim hash changes: refresh the issue (Reconcile existing issues) and it is dispatched on the next run.
 - Claims are on leaves. Expand a block request to its leaves.

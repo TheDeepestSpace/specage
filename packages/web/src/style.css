@@ -14,6 +14,7 @@
   --c-stale: #d9480f;
   --c-contradiction: #c92a2a;
   --c-absent: #868e96;
+  --c-meta: #2b8a3e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -31,6 +32,7 @@
     --c-stale: #ff8a57;
     --c-contradiction: #ff6b6b;
     --c-absent: #adb5bd;
+    --c-meta: #69db7c;
   }
 }
 * {
@@ -194,6 +196,10 @@ details.block > :not(summary) {
 .mk-todo {
   border-style: dotted;
   opacity: 0.8;
+}
+.mk-meta {
+  color: var(--c-meta);
+  border-color: var(--c-meta);
 }
 .mk-later {
   border-style: dashed;
@@ -504,6 +510,10 @@ pre {
 }
 .cm-spec-marker {
   color: var(--c-planned);
+  font-weight: 600;
+}
+.cm-spec-meta {
+  color: var(--c-meta);
   font-weight: 600;
 }
 .cm-spec-escape {

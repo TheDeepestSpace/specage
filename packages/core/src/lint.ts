@@ -36,7 +36,13 @@ export function lint(spec: Spec, state?: LintState): Diagnostic[] {
       if (!ids.has(r)) push('E007', 'error', `unresolved reference "$${r}"`, n);
       else if (r === n.id) push('W108', 'warn', `statement references itself ("$${r}")`, n);
     }
-    if (n.marker?.unknown) push('E005', 'error', `unknown marker "${n.marker.name}"`, n);
+    if (n.marker?.unknown)
+      push(
+        'E005',
+        'error',
+        `unknown ${n.marker.name === 'meta' ? 'meta directive "!!' + n.marker.meta + '"' : 'marker "' + n.marker.name + '"'}`,
+        n,
+      );
     for (const old of n.lineage) {
       if (ids.has(old)) push('E006', 'error', `"<- ${old}" names an ID that still exists`, n);
     }
@@ -59,6 +65,8 @@ export function lint(spec: Spec, state?: LintState): Diagnostic[] {
     } else if (n.marker && !n.marker.unknown) {
       push('W106', 'warn', 'marker on a block is ignored in v0', n);
     }
+    if (n.marker?.name === 'meta' && n.type === 'block')
+      push('W106', 'warn', 'meta directive on a block is ignored', n);
     if (n.marker?.name === 'todo' && !/^!todo\s+\S/.test(n.text))
       push('E008', 'error', '!todo needs words after it (the statement)', n);
     if (n.marker?.name === 'proof' && !PROOF_KINDS.includes(n.marker.kind ?? ''))
@@ -66,6 +74,16 @@ export function lint(spec: Spec, state?: LintState): Diagnostic[] {
     if (!n.derived && n.lineage.length && consumed.has(n.id))
       push('W105', 'warn', `"<-" clause on "${n.id}" survived the dispatch that consumed it`, n);
   }
+  // W110: meta directives belong in the leading or trailing run of metas (document order)
+  const isMeta = (n: { marker: { name: string } | null }) => n.marker?.name === 'meta';
+  let lead = 0;
+  while (lead < nodes.length && isMeta(nodes[lead])) lead++;
+  let trail = nodes.length;
+  while (trail > lead && isMeta(nodes[trail - 1])) trail--;
+  nodes.forEach((n, i) => {
+    if (isMeta(n) && i >= lead && i < trail)
+      push('W110', 'warn', 'meta directive should be at the very start or very end of the spec', n);
+  });
   if (state?.source !== undefined) {
     state.source.split(/\r\n|\n|\r/).forEach((text, i) => {
       const len = [...text].length;

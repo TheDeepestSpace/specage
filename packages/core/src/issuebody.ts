@@ -30,6 +30,8 @@ export interface IssueBodyInput {
   spec_commit: string;
   claims: IssueClaim[];
   binding?: IssueContextNode[];
+  /** spec-wide meta directives (e.g. `!!proof ...`), binding for every statement */
+  specWide?: string[];
   evidence?: string[];
   enrichment?: IssueEnrichment;
 }
@@ -65,6 +67,7 @@ export function buildIssueBody(i: IssueBodyInput): string {
       i.binding.map((n) => `\`${n.id}\` (${n.kind}): ${n.text}`),
       out,
     );
+  bullets('Spec-wide', i.specWide, out);
   bullets('Existing evidence', i.evidence, out);
   bullets('Relevant code', e.files, out);
   bullets('Patterns to follow', e.patterns, out);

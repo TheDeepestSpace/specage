@@ -18,6 +18,8 @@ export interface Marker {
   name: string;
   /** proof kind, only for `!proof <kind>:` */
   kind?: string;
+  /** meta directive name, only for `!!<name>` (marker name is then `meta`) */
+  meta?: string;
   /** true if the marker word is not one of the known set */
   unknown?: boolean;
 }

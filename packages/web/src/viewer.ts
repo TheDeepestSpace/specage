@@ -53,6 +53,8 @@ const MARKER_LABEL: Record<string, string> = {
 
 export function markerBadge(n: NodeView): HTMLElement | null {
   if (!n.marker || n.marker.unknown) return null;
+  if (n.marker.name === 'meta')
+    return h('span', { class: 'marker mk-meta' }, `!!${n.marker.meta ?? ''}`);
   const kind = n.marker.kind ? ` ${n.marker.kind}` : '';
   return h(
     'span',
@@ -64,7 +66,7 @@ export function markerBadge(n: NodeView): HTMLElement | null {
 /** Text with the leading marker stripped (the badge shows it instead). */
 export function bodyText(n: NodeView): string {
   if (!n.marker || n.marker.unknown) return n.text;
-  return n.text.replace(/^(!example|!todo|!\w+(\s+\w+)?:|\?|>later:)\s*/, '');
+  return n.text.replace(/^(!!\w[\w-]*|!example|!todo|!\w+(\s+\w+)?:|\?|>later:)\s*/, '');
 }
 
 export function renderViewer(root: HTMLElement, data: SpecData) {
