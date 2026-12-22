@@ -2,6 +2,7 @@ import type { Diagnostic, Marker, Spec, SpecNode } from './model.js';
 import { normalize, sha12 } from './hash.js';
 
 export const MARKERS = ['constraint', 'impl', 'invariant', 'proof', 'example', 'todo'] as const;
+export const META_DIRECTIVES = ['proof'] as const;
 export const PROOF_KINDS = ['video', 'screenshot', 'demo', 'snippet', 'transcript', 'walkthrough'];
 /** `$id` cross-reference inside statement text. */
 export const REF_RE = /(?<![\w$])\$([a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*)/g;
@@ -22,6 +23,14 @@ interface Raw {
 export function detectMarker(text: string): Marker | null {
   if (text.startsWith('?')) return { name: 'question' };
   if (text.startsWith('>later:')) return { name: 'later' };
+  const meta = /^!!([A-Za-z][\w-]*)(?=\s|$)/.exec(text);
+  if (meta)
+    return {
+      name: 'meta',
+      meta: meta[1],
+      unknown: !(META_DIRECTIVES as readonly string[]).includes(meta[1]),
+    };
+  if (text.startsWith('!!')) return { name: 'meta', meta: '', unknown: true };
   if (/^!example(?=\s|$)/.test(text)) return { name: 'example' };
   if (/^!todo(?=\s|$)/.test(text)) return { name: 'todo' };
   const m = /^!([A-Za-z][\w-]*)(?:\s+([A-Za-z][\w-]*))?\s*:/.exec(text);

@@ -53,6 +53,7 @@ First token of a leaf's text. Blocks carry none in v0.
 | `!example <description>` | (no colon) The implementing agent must submit an artifact (text, image or gif) matching the description, preserved in the project repo; shown as a dropdown under the line. |
 | `!todo <statement>` | (no colon) Planned, never dispatched. The planner takes the statement into account and may file an issue for it, but nothing implements it until the marker is removed. Needs words after it. |
 | `!proof <kind>:` | The human must see this artifact before a PR touching the parent subtree merges. Kinds: video, screenshot, demo, snippet, transcript, walkthrough |
+| `!!<name> <text>` | Meta directive: applies to the whole spec, not to one statement; allowed at any depth. Shown in green. Warns (W110) unless in the leading or trailing run of meta directives. Known: `!!proof` (the format proofs must be supplied in). Unknown name is E005. |
 | `?` | Open question or undecided. Don't implement it |
 | `>later:` | Known follow-up. Don't build it until the marker is removed |
 
@@ -90,6 +91,7 @@ Remove the `<-` clause after one dispatch has consumed it.
 | W104 | warn | Unknown `!proof` kind |
 | W105 | warn | `<-` survived the dispatch that consumed it (needs `--state`) |
 | W106 | warn | Marker on a block (ignored) |
+| W110 | warn | Meta directive not in the leading/trailing run of meta directives |
 | E007 | error | `$name` matches neither a variable in scope nor an existing ID |
 | W108 | warn | Statement references itself |
 | E008 | error | `!todo` with no words after it |

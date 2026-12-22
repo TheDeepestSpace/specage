@@ -681,6 +681,7 @@ export async function renderEditor(root: HTMLElement, repo: string) {
     { label: '!impl:', detail: 'implementation note', apply: '!impl: ' },
     { label: '!proof', detail: 'proof (e.g. !proof video:)', apply: '!proof ' },
     { label: '!example', detail: 'artifact the agent must provide', apply: '!example ' },
+    { label: '!!proof', detail: 'meta: proof format for the whole spec', apply: '!!proof ' },
     { label: '!todo', detail: 'planned, never dispatched', apply: '!todo ' },
     { label: '?', detail: 'open question' },
     { label: '>later:', detail: 'deferred item' },

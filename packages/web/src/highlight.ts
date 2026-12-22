@@ -7,6 +7,7 @@ export const decoRe: [RegExp, string][] = [
     'cm-spec-id',
   ],
   [/(?<![\w$\\])\$[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*/g, 'cm-spec-ref'],
+  [/(?<=(?:^|[;{}])\s*)!!\w[\w-]*/gm, 'cm-spec-meta'],
   [
     /(?<=(?:^|[;{}])\s*)(?:!(?:example|todo)(?![^\s;{}@])|!\w+(?:[ \t]+\w+)?:|\?|>later:)/gm,
     'cm-spec-marker',
