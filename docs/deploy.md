@@ -12,17 +12,16 @@
 
 Local UI work without GitHub: `npm run build && npm run dev:fake` (real server, in-memory GitHub, dev-only).
 
-## Dispatch invocation cards (external dispatchers)
+## Reviewer invocation cards
 
 Every dispatch is one card in `invocations.yaml` on the trail branch. `callback.yml` checks out any dispatch whose
-context carries `invocation` (kind from `invocation_kind`). The review dispatch is fired by the-intern's webhook, not by
-this repo, so its dispatcher checks the reviewer in and out itself:
+context carries `invocation` (kind from `invocation_kind`). The handler of a `review <owner/repo>#<n>` push to
+`specages/<project>/review` fires the review and checks the reviewer in with one command:
 
 ```
-specage invocation --id <inv> --kind reviewer --nodes <spec ids> --status queued   --state-dir <trail checkout>
-specage invocation --id <inv> --kind reviewer --status running                      # alias of in_progress
-specage invocation --id <inv> --status done|failure                                  # done = success
+specage review fire --pr <n> --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> \
+  --spec-ids <id@hash,...> --state-dir <trail checkout>
 ```
 
-Commit and push the trail checkout (`specage state commit`) after each call. If the review dispatch context includes
-`invocation`, `callback.yml` does the final check-out.
+It dispatches with a fresh `invocation` id and writes a `queued` `reviewer` card for the claimed nodes. Commit the
+trail checkout (`specage state commit`); `callback.yml` does the check-out.

@@ -321,9 +321,7 @@ export function cmdExample(a: Args): number {
 /** specage invocation --id <id> --status <s> [--kind <k>] [--nodes a,b] [--run-url <u>] [--parent <inv>] [--state-dir <trail checkout>] */
 export function cmdInvocation(a: Args): number {
   const id = str(a, 'id');
-  // `running` / `done` are accepted for external dispatchers (e.g. reviewer check-in)
-  const status =
-    { running: 'in_progress', done: 'success' }[str(a, 'status') ?? ''] ?? str(a, 'status');
+  const status = str(a, 'status');
   if (!id || !status || !['queued', 'in_progress', 'success', 'failure'].includes(status))
     throw new CliError(
       'usage: specage invocation --id <id> --status queued|in_progress|success|failure [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <dir>]',
@@ -343,6 +341,71 @@ export function cmdInvocation(a: Args): number {
   } catch (e) {
     throw new CliError((e as Error).message);
   }
+  return 0;
+}
+
+/**
+ * specage review fire --pr <n> --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> --nodes a,b --state-dir <trail checkout>
+ * Handles a `review <owner/repo>#<n>` push to `specages/<project>/review`: fires the review dispatch and checks
+ * the reviewer in (queued) with the claimed nodes; callback.yml checks it out.
+ */
+export function cmdReview(a: Args): number {
+  const pr = Number(str(a, 'pr'));
+  const repo = str(a, 'repo');
+  const intern = str(a, 'intern');
+  const project = str(a, 'project');
+  const dataRepo = str(a, 'data-repo');
+  if (
+    a._[1] !== 'fire' ||
+    !Number.isInteger(pr) ||
+    pr < 1 ||
+    !repo ||
+    !intern ||
+    !project ||
+    !dataRepo
+  )
+    throw new CliError(
+      'usage: specage review fire --pr <n> --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> [--nodes a,b] [--state-dir <dir>]',
+    );
+  if (repo.toLowerCase() === dataRepo.toLowerCase())
+    throw new CliError(`--repo equals the data repo (${dataRepo}); refusing to dispatch there`);
+  const nodes = (str(a, 'nodes')?.split(',').filter(Boolean) ?? []).map((s) => s.split('@')[0]);
+  const specIds = str(a, 'spec-ids')?.split(',').filter(Boolean) ?? [];
+  const invocation = `inv-${randomUUID().slice(0, 8)}`;
+  let dispatch;
+  try {
+    dispatch = buildDispatch({
+      invocation,
+      kind: 'review',
+      repo,
+      data_repo: dataRepo,
+      specage_repo: str(a, 'specage-repo') ?? 'TheDeepestSpace/specage',
+      prompt_ref: str(a, 'prompt-ref') ?? 'main',
+      project,
+      spec_ids: specIds,
+      pr,
+      backend: str(a, 'backend'),
+      model: str(a, 'model'),
+      effort: str(a, 'effort'),
+    });
+  } catch (e) {
+    throw new CliError((e as Error).message);
+  }
+  const cmd = dispatchCommand(intern, str(a, 'workflow') ?? 'dispatcher.yml', dispatch);
+  if (a.flags['dry-run']) {
+    out(`gh ${cmd.map((c) => JSON.stringify(c)).join(' ')}`);
+    return 0;
+  }
+  gh(cmd);
+  out(`fired review ${repo}#${pr}`);
+  // check-in: queued until callback.yml checks it out
+  setInvocation(str(a, 'state-dir') ?? '.', {
+    id: invocation,
+    status: 'queued',
+    kind: invocationKind('review'),
+    nodes: nodes.length ? nodes : specIds.map((s) => s.split('@')[0]),
+    parent: str(a, 'parent'),
+  });
   return 0;
 }
 
