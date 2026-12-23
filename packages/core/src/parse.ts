@@ -1,7 +1,6 @@
 import type { Diagnostic, Marker, Spec, SpecNode } from './model.js';
 import { normalize, sha12 } from './hash.js';
 
-export const MARKERS = ['constraint', 'impl', 'invariant', 'proof', 'example', 'todo'] as const;
 export const META_DIRECTIVES = ['proof'] as const;
 export const PROOF_KINDS = ['video', 'screenshot', 'demo', 'snippet', 'transcript', 'walkthrough'];
 /** `$id` cross-reference inside statement text. */

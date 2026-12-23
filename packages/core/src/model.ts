@@ -52,7 +52,3 @@ export interface Spec {
   roots: SpecNode[];
   diagnostics: Diagnostic[];
 }
-
-export interface FlatNode extends Omit<SpecNode, 'children'> {
-  children: string[];
-}
