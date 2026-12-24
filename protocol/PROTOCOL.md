@@ -2,7 +2,7 @@
 
 Instructions for a dispatch session. Follow them exactly. Be terse.
 
-The spec and trail live in a shared data repo (`data_repo` in `.specage/config.yaml`), one branch pair per project:
+The spec and trail live in a shared data repo (`data_repo` in the dispatch context, also in `.specage/config.yaml` on the data repo's spec branch; project repos carry no specage files), one branch pair per project:
 `specages/<project>/spec` and `specages/<project>/trail`. Dispatch tags are `dispatch/<project>/<ts>` on the data repo.
 You never edit the spec branch. You write the trail branch only through `specage state commit`, once per session.
 Run the CLI with `npx --yes github:TheDeepestSpace/specage#v0 <cmd>` (call it `specage` below).
@@ -79,13 +79,13 @@ Chosen by `policy.yaml`, not by your judgment. You only classify.
 
 For sessions working a filed issue:
 
-- Change only code and tests. Never write to the data repo's spec or trail branches.
+- Change only code and tests.
 - Add a trailer `Spec: <id>@<hash>` per completed claim to the final commit. For a claim deliberately left unfinished, put `Spec-Release: <id>` in the PR body.
-- Create the PR branch as `specage/<name>` (the-intern routes comments and reviews on `specage/*` heads to the specage prompt; specage's verifier rejects any other branch name).
+- Create the PR branch as `specage/<name>` (`jurisdiction.yaml` puts `specage/*` heads under specage's policy, so every the-intern run on them follows `prompts/policy.md`; specage's verifier rejects any other branch name).
+- Rules shared by every run on a specage PR (trailers intact, merge never rebase/force-push/squash, no reviewers, no writes to the data repo's spec/trail/review branches) are in `prompts/policy.md`; they are not repeated here.
 - Open the PR with `Closes #N` and `--label specage` (`gh pr create --label specage`; create the label first if missing: `gh label create specage --force`). Do not request review from the owner or `reviewer`.
 - For each `!example <description>` statement you claim, produce the artifact (text, image or gif), commit it in the project repo, and put one line per example in the PR body: `Example: <id> <path> <kind> <https blob/raw URL>` (kind `text`, `image` or `gif`; the URL must pin the commit). The artifact must stay in the repo so the spec view reflects changes to it. Automation records these in `examples.yaml` on the trail branch (`specage example add <trail dir> --id <id> --hash <hash> --path <path> --commit <sha> --kind <kind> --url <url> [--text-file <f>]`; keyed by statement id and hash). The server sends the entries to the frontend, where the `!example` line in the code panel gets a closed-by-default dropdown showing the artifact and a link to its source.
-- After opening the PR — and again after pushing changes a review asked for — initiate a specage review by pushing an empty commit to the data repo's review branch (a push is the authenticated trigger; there is no HTTP endpoint). `<data_repo>` and `<project>` come from `.specage/config.yaml`; `<owner/repo>` is its `repo`:
-  `git clone --no-checkout <data_repo> review && cd review && git fetch origin specages/<project>/review specages/<project>/trail`, then check out `specages/<project>/review` if it exists, else create it from `origin/specages/<project>/trail`: `git switch -C specages/<project>/review origin/specages/<project>/review` (or `... origin/specages/<project>/trail`). Then `git commit --allow-empty -m "review <owner/repo>#<number>"` and `git push origin specages/<project>/review` (fast-forward only, never force; on rejection fetch and retry). The commit message must be exactly that form: it names the PR to review. If the push fails, fall back to requesting review from `reviewer` in the config and say so in your final comment.
+- Do not request a review yourself (no reviewers, no `review …` commits). After the run, specage's callback verifies the PR, posts the `specage/verify` check run on its head, and dispatches the review of that head (once per head SHA).
 
 ## Review
 

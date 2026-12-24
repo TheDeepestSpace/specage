@@ -162,6 +162,9 @@ export const InvocationSchema = z.object({
   /** id of the invocation that dispatched this one (absent on planner roots) */
   parent: z.string().optional(),
   run_url: z.string().optional(),
+  /** PR and head SHA the run was dispatched for (reviews, fixers): the once-per-head-SHA dedupe record */
+  pr: z.number().optional(),
+  head_sha: z.string().optional(),
   started: z.string().optional(),
   finished: z.string().optional(),
 });

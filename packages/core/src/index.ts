@@ -12,3 +12,4 @@ export * from './invocation.js';
 export * from './reconcile.js';
 export * from './questions.js';
 export * from './issuebody.js';
+export * from './jurisdiction.js';
