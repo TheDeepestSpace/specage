@@ -162,6 +162,9 @@ export const InvocationSchema = z.object({
   /** id of the invocation that dispatched this one (absent on planner roots) */
   parent: z.string().optional(),
   run_url: z.string().optional(),
+  /** reviewer runs: PR number and the head SHA review was requested for (dedupe key) */
+  pr: z.number().int().positive().optional(),
+  head: z.string().optional(),
   started: z.string().optional(),
   finished: z.string().optional(),
 });

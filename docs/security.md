@@ -44,10 +44,12 @@ to the browser (tested). Data-repo rulesets (created by hand; HUMAN-CONFIRM) can
 
 ## Review dispatch
 
-There is no agent-facing HTTP route. An implement agent asks for a review by pushing an empty commit
-(`review <owner/repo>#<n>`) to `specages/<project>/review` in the data repo. The push is the security boundary: it needs
-write access to the data repo, and the-intern worker verifies the webhook signature, the repo allowlist and the pusher before
-dispatching a review session. The specage server is not involved and holds no extra token.
+There is no agent-facing review route and agents do not request reviews. After a successful worker run (`implement`, `amend`,
+`ci_fixer`, `conflict_resolver`) whose PR passes verification, `specage callback` dispatches the reviewer itself through
+`dispatch_agent` (kind `review`) as `specage-app[bot]`, using the same credentials as any other dispatch. No review-branch
+commit is involved, so the-intern's trigger needs no extra allowed author. It happens once per head SHA: it is skipped when a
+reviewer invocation for that SHA is in the trail, a review of that SHA exists, or a manual `review <owner/repo>#<n>` commit on
+`specages/<project>/review` is newer than the head. The queued reviewer invocation (with `pr` and `head`) is the record.
 
 ## Untrusted content
 

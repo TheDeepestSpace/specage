@@ -134,3 +134,4 @@ export function isBadNoreplyEmail(email: string): boolean {
   const m = /^(.*)@users\.noreply\.github\.com$/i.exec(email.trim());
   return !!m && !/^\d+\+[^@+\s]+$/.test(m[1]);
 }
+export const reviewBranch = (project: string) => `specages/${project}/review`;
