@@ -36,7 +36,7 @@ jobs:
       - run: npx tsc -b packages/core packages/cli
       # specage App token: Contents rw on the data repo, Actions write on the-intern.
       - id: app
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.SPECAGE_APP_ID }}
           private-key: ${{ secrets.SPECAGE_APP_PRIVATE_KEY }}
@@ -66,10 +66,12 @@ jobs:
             --intern "$INTERN_REPO" --specage-repo "$GITHUB_REPOSITORY" \
             --spec "origin/specages/$PROJECT/spec"
       - name: Commit fired marks
-        env: {GH_TOKEN: '${{ steps.app.outputs.token }}'}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           cd "$RUNNER_TEMP/trail"
           git diff --quiet -- outbox invocations.yaml && [ -z "$(git ls-files -o --exclude-standard invocations.yaml)" ] && { echo "nothing fired"; exit 0; }
-          SLUG="${{ steps.app.outputs.app-slug }}"; BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${SLUG}[bot]"; git config user.email "${BOT_ID}+${SLUG}[bot]@users.noreply.github.com"
           node "$GITHUB_WORKSPACE/packages/cli/dist/bin.js" state commit -m "outbox: mark fired, check in invocations" --dir .
