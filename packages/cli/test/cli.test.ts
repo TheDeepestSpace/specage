@@ -828,6 +828,64 @@ describe('example add', () => {
   });
 });
 
+describe('reviewer invocation cards', () => {
+  it('review dispatch checks in a queued reviewer card; callback.yml checks it out', () => {
+    const bin = tmp();
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\necho "$@" >> "$GH_LOG"\n', { mode: 0o755 });
+    const state = tmp();
+    const log = join(bin, 'gh.log');
+    const r = run(
+      [
+        'review',
+        'fire',
+        '--pr',
+        '7',
+        '--repo',
+        'o/r',
+        '--intern',
+        'o/intern',
+        '--project',
+        'p',
+        '--data-repo',
+        'o/d',
+        '--spec-ids',
+        'a@000000000000,b@111111111111',
+        '--state-dir',
+        state,
+      ],
+      { env: { PATH: `${bin}:${process.env.PATH}`, GH_LOG: log } },
+    );
+    expect(r.code, r.err).toBe(0);
+    const y = YAML.parse(readFileSync(join(state, 'invocations.yaml'), 'utf8'));
+    expect(y.items).toHaveLength(1);
+    expect(y.items[0]).toMatchObject({ kind: 'reviewer', status: 'queued', nodes: ['a', 'b'] });
+    // the card id is the invocation id carried in the dispatched context
+    expect(readFileSync(log, 'utf8')).toContain(y.items[0].id);
+    expect(readFileSync(log, 'utf8')).toContain('invocation_kind');
+    // callback.yml checks out any context that carries `invocation`, with its kind
+    const wf = readFileSync(join(root, '.github/workflows/callback.yml'), 'utf8');
+    expect(wf).toContain("jq -r '.invocation // empty'");
+    expect(wf).toContain('invocation_kind');
+    expect(wf).toContain('invocation --id');
+  });
+
+  it('review dispatch context carries invocation_kind reviewer', async () => {
+    const { buildDispatch } = await import('../src/dispatch.js');
+    const d: any = buildDispatch({
+      kind: 'review',
+      repo: 'o/r',
+      data_repo: 'o/d',
+      specage_repo: 'o/s',
+      prompt_ref: 'main',
+      project: 'p',
+      spec_ids: ['a@000000000000'],
+      pr: 3,
+      invocation: 'inv-9',
+    });
+    expect(d.context).toMatchObject({ invocation: 'inv-9', invocation_kind: 'reviewer' });
+  });
+});
+
 describe('invocation kinds in dispatch context', () => {
   it('maps every kind to its invocation kind', async () => {
     const { buildDispatch, invocationKind } = await import('../src/dispatch.js');

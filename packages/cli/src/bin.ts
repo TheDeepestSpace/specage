@@ -2,6 +2,7 @@
 import { CliError, parseArgs } from './util.js';
 import {
   cmdCallback,
+  cmdReview,
   cmdInvocation,
   cmdCursor,
   cmdDiff,
@@ -68,6 +69,8 @@ async function main(): Promise<number> {
       return cmdExample(a);
     case 'invocation':
       return cmdInvocation(a);
+    case 'review':
+      return cmdReview(a);
     case 'callback':
       return cmdCallback(a);
     case 'render':
