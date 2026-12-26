@@ -29,21 +29,26 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npx tsc -b packages/core packages/cli
       - id: app
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.SPECAGE_APP_ID }}
           private-key: ${{ secrets.SPECAGE_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
       - name: Sync the trail
-        env: {GH_TOKEN: '${{ steps.app.outputs.token }}'}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+          OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
           [[ "$PROJECT" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "bad or missing project"; exit 1; }
           [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "bad repo"; exit 1; }
+          # never point the App token outside this owner, whatever the dispatch input says
+          [[ "$REPO" == "$OWNER/"* ]] || { echo "repo must be under $OWNER"; exit 1; }
           git clone --quiet --branch "specages/$PROJECT/trail" \
             "https://x-access-token:${GH_TOKEN}@github.com/${DATA_REPO}.git" "$RUNNER_TEMP/trail"
           node packages/cli/dist/bin.js state sync "$RUNNER_TEMP/trail" --repo "$REPO"
           cd "$RUNNER_TEMP/trail"
-          SLUG="${{ steps.app.outputs.app-slug }}"; BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
+          BOT_ID=$(gh api "users/${SLUG}%5Bbot%5D" --jq .id)
           git config user.name "${SLUG}[bot]"; git config user.email "${BOT_ID}+${SLUG}[bot]@users.noreply.github.com"
           node "$GITHUB_WORKSPACE/packages/cli/dist/bin.js" state commit -m "sync: merged PRs" --dir .
