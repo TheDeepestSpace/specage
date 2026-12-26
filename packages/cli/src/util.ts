@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, type Spec } from '@specage/core';
 
@@ -68,7 +68,6 @@ export function readSpecFile(p: string): Spec {
   return parse(readFileSync(p, 'utf8'));
 }
 
-export const DEFAULT_DATA_REPO = 'TheDeepestSpace/specage-data';
 export const specBranch = (project: string) => `specages/${project}/spec`;
 export const trailBranch = (project: string) => `specages/${project}/trail`;
 
@@ -123,9 +122,6 @@ export function loadSpecRef(
 export function listFiles(dir: string): string[] {
   return existsSync(dir) ? readdirSync(dir).sort() : [];
 }
-
-export const templatesDir = () => join(repoRoot(), 'templates');
-export const protocolDir = () => join(repoRoot(), 'protocol');
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

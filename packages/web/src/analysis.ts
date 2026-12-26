@@ -129,9 +129,6 @@ export function slug(text: string): string {
   return /^[a-z]/.test(s) ? s : `n-${s}`;
 }
 
-export function toCmDiagnostics(diags: Diagnostic[]) {
-  return diags;
-}
 export { lint };
 
 /** True when the gutter dot is orange and any in_progress leaf under it has an active agent. */
