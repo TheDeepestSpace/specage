@@ -35,11 +35,18 @@ import { setInvocation, setWorkState } from './callback.js';
 import { syncMerged } from './sync.js';
 import {
   buildDispatch,
+  reviewDispatch,
   dispatchCommand,
   invocationKind,
   type DispatchContext,
 } from './dispatch.js';
-import { decide, type CallbackPayload, type PrFacts } from './verify.js';
+import {
+  decide,
+  reviewRequest,
+  type CallbackPayload,
+  type PrFacts,
+  type ReviewHistory,
+} from './verify.js';
 import {
   CliError,
   cursorTag,
@@ -49,6 +56,7 @@ import {
   loadSpecRef,
   readSpecFile,
   repoRoot,
+  reviewBranch,
   sleep,
   str,
   type Args,
@@ -618,8 +626,47 @@ function prFacts(repo: string, n: number): PrFacts {
     merged: !!pr.merged,
     body: pr.body ?? '',
     branch: pr.head?.ref ?? '',
+    draft: !!pr.draft,
+    head_sha: pr.head?.sha,
     commits: commits.map((c: any) => c.commit.message as string),
   };
+}
+
+/** Review requests already made for the PR's current head (see `reviewRequest`). */
+function reviewHistory(
+  repo: string,
+  dataRepo: string | undefined,
+  project: string,
+  n: number,
+  head: string | undefined,
+  stateDir: string | undefined,
+): ReviewHistory {
+  const h: ReviewHistory = { requested: [], reviewed: [], branchRequested: false };
+  const inv = stateDir && join(stateDir, 'invocations.yaml');
+  if (inv && existsSync(inv))
+    for (const i of YAML.parse(readFileSync(inv, 'utf8'))?.items ?? [])
+      if (i.kind === 'reviewer' && i.pr === n && i.head && i.status !== 'failure')
+        h.requested.push(i.head);
+  const reviews = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/reviews`]));
+  h.reviewed = reviews.map((r: any) => r.commit_id as string).filter(Boolean);
+  // a manual `review <repo>#<n>` commit on the review branch since the head was pushed also counts
+  if (dataRepo && head) {
+    try {
+      const since = JSON.parse(gh(['api', `repos/${repo}/commits/${head}`])).commit.committer.date;
+      const log = JSON.parse(
+        gh([
+          'api',
+          `repos/${dataRepo}/commits?sha=${encodeURIComponent(reviewBranch(project))}&since=${since}`,
+        ]),
+      );
+      h.branchRequested = log.some(
+        (c: any) => c.commit.message.split('\n')[0] === `review ${repo}#${n}`,
+      );
+    } catch {
+      /* no review branch yet */
+    }
+  }
+  return h;
 }
 
 /** `specage callback`: the-intern's callback workflow. Re-reads GitHub, verifies, redispatches or marks state. */
@@ -702,9 +749,71 @@ export function cmdCallback(a: Args): number {
           parent: ctx.invocation,
         });
     }
-  } else if (stateDir && !setWorkState(stateDir, at, d.state))
-    out(`no work item for issue=${issue ?? '-'} pr=${prNum ?? '-'}; state unchanged`);
+  } else {
+    if (stateDir && !setWorkState(stateDir, at, d.state))
+      out(`no work item for issue=${issue ?? '-'} pr=${prNum ?? '-'}; state unchanged`);
+    requestReview(a, payload, d, pr, stateDir);
+  }
   return 0;
+}
+
+/**
+ * Trigger mechanism (b): dispatch the reviewer directly through `dispatch_agent` (no review-branch commit,
+ * so no allowed-author change on the-intern). The queued reviewer invocation, with its `pr` and `head`,
+ * is the dedupe record in the trail and shows in the UI as the review request.
+ */
+function requestReview(
+  a: Args,
+  p: CallbackPayload,
+  d: ReturnType<typeof decide>,
+  pr: PrFacts | null,
+  stateDir: string | undefined,
+): void {
+  const ctx = p.context;
+  const specage = str(a, 'specage-repo');
+  const data = str(a, 'data-repo');
+  const intern = str(a, 'intern');
+  // callers that give no dispatch coordinates (e.g. plain verification) don't request review
+  if (!pr || !specage || !data || !intern) return;
+  const head = reviewRequest(
+    p,
+    d,
+    pr,
+    reviewHistory(ctx.repo, data, ctx.project, pr.number, pr.head_sha, stateDir),
+  );
+  if (!head) return;
+  const invocation = `inv-${randomUUID().slice(0, 8)}`;
+  const cmd = dispatchCommand(
+    intern,
+    str(a, 'workflow') ?? 'dispatcher.yml',
+    reviewDispatch({
+      invocation,
+      repo: ctx.repo,
+      data_repo: data,
+      specage_repo: specage,
+      prompt_ref: str(a, 'prompt-ref') ?? 'main',
+      project: ctx.project,
+      spec_ids: ctx.spec_ids,
+      pr: pr.number,
+      backend: str(a, 'backend'),
+      model: str(a, 'model'),
+    }),
+  );
+  if (a.flags['dry-run']) out(`gh ${cmd.map((c) => JSON.stringify(c)).join(' ')}`);
+  else {
+    gh(cmd);
+    out(`requested review of #${pr.number} @ ${head}`);
+  }
+  if (stateDir && !a.flags['dry-run'])
+    setInvocation(stateDir, {
+      id: invocation,
+      status: 'queued',
+      kind: 'reviewer',
+      nodes: ctx.spec_ids.map((s) => s.split('@')[0]),
+      parent: ctx.invocation,
+      pr: pr.number,
+      head,
+    });
 }
 
 export function cmdRender(a: Args): number {
