@@ -10,6 +10,9 @@ export interface InvocationUpdate {
   runUrl?: string;
   /** invoking invocation id */
   parent?: string;
+  /** PR / head SHA the run targets (dedupe record for review requests and fixer dispatches) */
+  pr?: number;
+  headSha?: string;
   now?: string;
 }
 
@@ -29,6 +32,8 @@ export function upsertInvocation(text: string | null, u: InvocationUpdate): stri
   if (u.nodes?.length) it.nodes = u.nodes;
   if (u.runUrl) it.run_url = u.runUrl;
   if (u.parent) it.parent = u.parent;
+  if (u.pr) it.pr = u.pr;
+  if (u.headSha) it.head_sha = u.headSha;
   if (u.status === 'in_progress' || u.status === 'queued') it.started ??= at;
   if (u.status === 'success' || u.status === 'failure') it.finished = at;
   return YAML.stringify({ items });

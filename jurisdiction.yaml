@@ -1,0 +1,29 @@
+# specage jurisdiction index: which project repos/branches specage owns. the-intern reads this
+# file (pinned ref, see docs/policy-provider.md) to decide whether an agent run falls under
+# specage's policies (prompts/policy.md). Format: the-intern/docs/policy-providers.md, validated
+# by `specage jurisdiction validate` in CI. Onboarding a project = adding an entry here; the
+# project repo itself carries no specage or the-intern files.
+#
+# specage-only rules on top of the-intern's: `context` must hold `project`, `repo` (= the entry's
+# repo; callback payloads carry no repo of their own) and `data_repo`; one project, one code repo.
+version: 1
+entries:
+  - repo: TheDeepestSpace/calculator
+    branches: ['specage/*']
+    context:
+      {
+        project: calculator,
+        repo: TheDeepestSpace/calculator,
+        data_repo: TheDeepestSpace/specage-data,
+      }
+    access: [{ repo: TheDeepestSpace/specage-data, scope: read }]
+  - repo: TheDeepestSpace/combien
+    branches: ['specage/*']
+    context:
+      { project: combien, repo: TheDeepestSpace/combien, data_repo: TheDeepestSpace/specage-data }
+    access: [{ repo: TheDeepestSpace/specage-data, scope: read }]
+  - repo: TheDeepestSpace/tbgwaf
+    branches: ['specage/*']
+    context:
+      { project: tbgwaf, repo: TheDeepestSpace/tbgwaf, data_repo: TheDeepestSpace/specage-data }
+    access: [{ repo: TheDeepestSpace/specage-data, scope: read }]

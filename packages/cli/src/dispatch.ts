@@ -6,7 +6,11 @@ export interface DispatchContext {
   project: string;
   /** project code repo (owner/repo) */
   repo: string;
+  /** data repo holding specages/<project>/{spec,trail}; agents read it from here, not from repo files */
+  data_repo?: string;
   issue?: number;
+  /** PR head SHA a review run is for (review: approve/auto-merge only while the head is still this) */
+  head_sha?: string;
   /** `id@hash` claims the run must satisfy */
   spec_ids: string[];
   kind: DispatchKind | 'planner';
@@ -49,6 +53,8 @@ export interface DispatchOpts {
   correction?: string;
   /** check-in id echoed into the context so the callback can check the run out */
   invocation?: string;
+  /** PR head SHA the run is for (review requests) */
+  head_sha?: string;
 }
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -72,10 +78,14 @@ export function buildDispatch(o: DispatchOpts): Record<string, unknown> {
   if (attempt > max) throw new Error(`attempt ${attempt} exceeds max_attempts ${max}`);
   if (o.kind === 'implement' ? !o.issue : !o.pr)
     throw new Error(o.kind === 'implement' ? 'implement needs an issue' : `${o.kind} needs a pr`);
+  if (o.head_sha !== undefined && !/^[0-9a-f]{40}$/.test(o.head_sha))
+    throw new Error('head_sha must be a 40-hex commit sha');
   const context: DispatchContext = {
     project: o.project,
     repo: o.repo,
+    data_repo: o.data_repo,
     ...(o.issue ? { issue: o.issue } : {}),
+    ...(o.head_sha ? { head_sha: o.head_sha } : {}),
     spec_ids: o.spec_ids,
     kind: o.kind,
     attempt,

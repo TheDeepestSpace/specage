@@ -30,6 +30,10 @@ import {
   walk,
   type Diagnostic,
   type SpecNode,
+  parseJurisdiction,
+  matchJurisdiction,
+  jurisdictionForProject,
+  type JurisdictionContext,
 } from '@specage/core';
 import { setInvocation, setWorkState } from './callback.js';
 import { syncMerged } from './sync.js';
@@ -39,7 +43,21 @@ import {
   invocationKind,
   type DispatchContext,
 } from './dispatch.js';
-import { decide, type CallbackPayload, type PrFacts } from './verify.js';
+import { decide, verifyPr, type CallbackPayload, type PrFacts } from './verify.js';
+import {
+  CHECK_NAME,
+  EVENTS,
+  checkRunBody,
+  claimsFor,
+  closedIssue,
+  fixerDispatched,
+  invocationItems,
+  parseReviewLog,
+  reviewDecision,
+  verifyTracked,
+  type ProviderEvent,
+  type ReviewDecision,
+} from './policy.js';
 import {
   CliError,
   cursorTag,
@@ -612,6 +630,8 @@ export function cmdOutbox(a: Args): number {
 function prFacts(repo: string, n: number): PrFacts {
   const pr = JSON.parse(gh(['api', `repos/${repo}/pulls/${n}`]));
   const commits = JSON.parse(gh(['api', '--paginate', `repos/${repo}/pulls/${n}/commits`]));
+  const headSha: string | undefined = pr.head?.sha ?? undefined;
+  const head = commits.find((c: any) => c.sha === headSha) ?? commits[commits.length - 1];
   return {
     number: n,
     state: pr.state,
@@ -619,20 +639,164 @@ function prFacts(repo: string, n: number): PrFacts {
     body: pr.body ?? '',
     branch: pr.head?.ref ?? '',
     commits: commits.map((c: any) => c.commit.message as string),
+    draft: !!pr.draft,
+    head_sha: headSha,
+    head_date: head?.commit?.committer?.date ?? undefined,
   };
+}
+
+const RUN_STATUSES = ['success', 'failure', 'cancelled', 'skipped'] as const;
+const WORKER_KINDS = new Set(['implement', 'amend', 'ci_fixer', 'conflict_resolver']);
+
+/** Post (or, with --dry-run, print) a `specage/verify` check run. Never fatal: a missing Checks permission must not break the callback. */
+function postCheckRun(a: Args, repo: string, body: Record<string, unknown>): void {
+  const args = ['api', '-X', 'POST', `repos/${repo}/check-runs`, '--input', '-'];
+  if (a.flags['dry-run']) {
+    out(`check-run ${JSON.stringify(body)}`);
+    return;
+  }
+  try {
+    gh(args, JSON.stringify(body));
+    out(`posted ${CHECK_NAME}: ${body.conclusion ?? body.status}`);
+  } catch (e) {
+    out(`${CHECK_NAME} not posted: ${(e as Error).message}`);
+  }
+}
+
+const readState = (dir: string | undefined, file: string): string | null =>
+  dir && existsSync(join(dir, file)) ? readFileSync(join(dir, file), 'utf8') : null;
+
+interface Target {
+  repo: string;
+  project: string;
+  data_repo: string;
+  spec_ids: string[];
+  issue?: number;
+}
+
+/** Fire a dispatch built from `opts`, check it in as queued with its PR/head SHA (the dedupe record). */
+function fireTracked(
+  a: Args,
+  t: Target,
+  o: {
+    kind: 'review' | 'ci_fixer' | 'conflict_resolver';
+    pr: number;
+    headSha: string;
+    parent?: string;
+  },
+): void {
+  const specage = str(a, 'specage-repo');
+  const intern = str(a, 'intern');
+  if (!specage || !intern)
+    throw new CliError(`${o.kind} dispatch needs --specage-repo and --intern`);
+  const invocation = `inv-${randomUUID().slice(0, 8)}`;
+  const dispatch = buildDispatch({
+    invocation,
+    kind: o.kind,
+    repo: t.repo,
+    data_repo: t.data_repo,
+    specage_repo: specage,
+    prompt_ref: str(a, 'prompt-ref') ?? 'main',
+    project: t.project,
+    spec_ids: t.spec_ids,
+    issue: t.issue,
+    pr: o.pr,
+    head_sha: o.headSha,
+    backend: str(a, 'backend'),
+    model: str(a, 'model'),
+    max_attempts: 1,
+  });
+  const cmd = dispatchCommand(intern, str(a, 'workflow') ?? 'dispatcher.yml', dispatch);
+  if (a.flags['dry-run']) {
+    out(`gh ${cmd.map((c) => JSON.stringify(c)).join(' ')}`);
+    return;
+  }
+  gh(cmd);
+  out(`dispatched ${o.kind} of #${o.pr} @ ${o.headSha.slice(0, 7)}`);
+  const dir = str(a, 'state-dir');
+  if (dir)
+    setInvocation(dir, {
+      id: invocation,
+      status: 'queued',
+      kind: invocationKind(o.kind),
+      nodes: t.spec_ids.map((s) => s.split('@')[0]),
+      parent: o.parent,
+      pr: o.pr,
+      headSha: o.headSha,
+    });
+}
+
+/** Request a review of the PR head unless `reviewDecision` says it is already covered. */
+function maybeRequestReview(
+  a: Args,
+  t: Target,
+  pr: PrFacts | null,
+  problems: string[] | null,
+  kind: DispatchContext['kind'] | 'policy',
+  status: (typeof RUN_STATUSES)[number],
+  parent?: string,
+): ReviewDecision {
+  const dir = str(a, 'state-dir');
+  let reviewedShas: string[] = [];
+  let reviewLog: { date: string; subject: string }[] = [];
+  if (pr && pr.state === 'open' && !pr.merged && pr.head_sha && problems?.length === 0) {
+    try {
+      reviewedShas = JSON.parse(
+        gh(['api', '--paginate', `repos/${t.repo}/pulls/${pr.number}/reviews`]),
+      ).map((r: any) => r.commit_id as string);
+    } catch {
+      /* unreadable reviews: the invocation record still dedupes our own requests */
+    }
+    if (dir)
+      try {
+        reviewLog = parseReviewLog(
+          git(
+            ['log', '-n', '200', '--format=%cI%x09%s', `origin/specages/${t.project}/review`],
+            dir,
+          ),
+        );
+      } catch {
+        /* no review branch yet */
+      }
+  }
+  const d = reviewDecision({
+    repo: t.repo,
+    kind,
+    status,
+    pr,
+    problems,
+    reviewedShas,
+    reviewLog,
+    invocations: invocationItems(readState(dir, 'invocations.yaml')),
+  });
+  if (d.request)
+    fireTracked(a, t, { kind: 'review', pr: pr!.number, headSha: pr!.head_sha!, parent });
+  return d;
 }
 
 /** `specage callback`: the-intern's callback workflow. Re-reads GitHub, verifies, redispatches or marks state. */
 export function cmdCallback(a: Args): number {
-  const status = str(a, 'status');
-  if (status !== 'success' && status !== 'failure' && status !== 'cancelled')
-    throw new CliError('callback needs --status success|failure|cancelled');
+  const status = str(a, 'status') as (typeof RUN_STATUSES)[number];
+  if (!RUN_STATUSES.includes(status))
+    throw new CliError('callback needs --status success|failure|cancelled|skipped');
+  const event = str(a, 'event') || undefined;
+  if (event && !EVENTS.includes(event as ProviderEvent))
+    throw new CliError(`--event must be one of ${EVENTS.join(', ')}`);
   let ctx: DispatchContext;
   try {
     ctx = JSON.parse(str(a, 'context') ?? '');
   } catch {
     throw new CliError('callback needs --context <json>');
   }
+  if (!ctx || typeof ctx !== 'object') throw new CliError('callback needs --context <json>');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(ctx.repo ?? ''))
+    throw new CliError('context.repo missing or invalid');
+  const owner = str(a, 'owner');
+  if (owner && ctx.repo.split('/')[0] !== owner)
+    throw new CliError(`context.repo is outside ${owner}`);
+  // a dispatch context carries `kind`; a policy-provider callback carries the jurisdiction context
+  if (ctx.kind === undefined) return providerCallback(a, status, event as ProviderEvent, ctx);
+  if (status === 'skipped') throw new CliError('a dispatch run cannot be skipped');
   const prNum = Number(str(a, 'pr')) || undefined;
   const issue = Number(str(a, 'issue')) || ctx.issue;
   const payload: CallbackPayload = {
@@ -642,13 +806,8 @@ export function cmdCallback(a: Args): number {
     issue,
     context: ctx,
   };
-  if (!/^[\w.-]+\/[\w.-]+$/.test(ctx.repo ?? ''))
-    throw new CliError('context.repo missing or invalid');
   if (!Number.isInteger(ctx.attempt) || !Number.isInteger(ctx.max_attempts))
     throw new CliError('context.attempt / max_attempts missing');
-  const owner = str(a, 'owner');
-  if (owner && ctx.repo.split('/')[0] !== owner)
-    throw new CliError(`context.repo is outside ${owner}`);
   if (ctx.kind === 'planner') {
     // a planner session has no PR to verify and no work item; the run's outcome is all there is
     out(JSON.stringify({ action: 'none', kind: 'planner', status }));
@@ -659,9 +818,31 @@ export function cmdCallback(a: Args): number {
   out(JSON.stringify(d));
   const stateDir = str(a, 'state-dir');
   const at = { issue, pr: prNum };
+  const data = str(a, 'data-repo') ?? ctx.data_repo;
+  const worker = WORKER_KINDS.has(ctx.kind);
+  // enforcement on the PR head: a check run, so the result is visible (and actionable for the-intern's
+  // CI fixer) without any file in the project repo. While specage itself redispatches, it stays in progress.
+  if (worker && pr && pr.state === 'open' && !pr.merged && pr.head_sha)
+    postCheckRun(
+      a,
+      ctx.repo,
+      d.action === 'redispatch'
+        ? {
+            name: CHECK_NAME,
+            head_sha: pr.head_sha,
+            status: 'in_progress',
+            output: {
+              title: `specage is redispatching (attempt ${d.attempt}/${ctx.max_attempts})`,
+              summary: d.problems.map((p) => `- ${p}`).join('\n'),
+            },
+          }
+        : checkRunBody(pr.head_sha, verifyPr(pr, ctx, issue), {
+            project: ctx.project,
+            runUrl: payload.run_url,
+          }),
+    );
   if (d.action === 'redispatch') {
     const specage = str(a, 'specage-repo');
-    const data = str(a, 'data-repo');
     const intern = str(a, 'intern');
     if (!specage || !data || !intern)
       throw new CliError('redispatch needs --specage-repo, --data-repo and --intern');
@@ -702,9 +883,140 @@ export function cmdCallback(a: Args): number {
           parent: ctx.invocation,
         });
     }
-  } else if (stateDir && !setWorkState(stateDir, at, d.state))
+    return 0;
+  }
+  if (stateDir && !setWorkState(stateDir, at, d.state))
     out(`no work item for issue=${issue ?? '-'} pr=${prNum ?? '-'}; state unchanged`);
+  // specage requests the review itself (agents no longer push `review …` commits), once per head SHA
+  if (worker && d.action === 'ok' && d.state === 'in_review' && data) {
+    const r = maybeRequestReview(
+      a,
+      { repo: ctx.repo, project: ctx.project, data_repo: data, spec_ids: ctx.spec_ids, issue },
+      pr,
+      pr ? verifyPr(pr, ctx, issue) : null,
+      ctx.kind,
+      status,
+      ctx.invocation,
+    );
+    out(JSON.stringify({ review: r }));
+  }
   return 0;
+}
+
+/**
+ * A the-intern policy-provider callback (any agent run on an in-jurisdiction PR, see
+ * docs/policy-provider.md). The payload is a hint: the project must be in `jurisdiction.yaml` with
+ * the same code and data repo, and the PR is re-read from GitHub. Verifies the head (check run),
+ * requests a review of it once, and dispatches specage's own fixer for a taken-over CI failure or
+ * merge conflict (status `skipped`). Never redispatches on a failed check: the check run is the signal.
+ */
+function providerCallback(
+  a: Args,
+  status: (typeof RUN_STATUSES)[number],
+  event: ProviderEvent | undefined,
+  raw: DispatchContext,
+): number {
+  if (!event) throw new CliError('a policy callback needs --event');
+  const ctx = raw as unknown as JurisdictionContext;
+  const file = str(a, 'jurisdiction') ?? join(repoRoot(), 'jurisdiction.yaml');
+  let entries;
+  try {
+    entries = parseJurisdiction(readFileSync(file, 'utf8'));
+  } catch (e) {
+    throw new CliError(`cannot read ${file}: ${(e as Error).message}`, 1);
+  }
+  const entry =
+    typeof ctx.project === 'string' ? jurisdictionForProject(entries, ctx.project) : null;
+  const lc = (s: unknown) => String(s ?? '').toLowerCase();
+  if (
+    !entry ||
+    lc(entry.repo) !== lc(ctx.repo) ||
+    lc(entry.context.data_repo) !== lc(ctx.data_repo)
+  )
+    throw new CliError(`context does not match jurisdiction.yaml (project "${ctx.project}")`, 1);
+  const prNum = Number(str(a, 'pr')) || undefined;
+  const result: Record<string, unknown> = { event, status };
+  const done = () => (out(JSON.stringify(result)), 0);
+  if (!prNum) return ((result.action = 'none'), (result.reason = 'no pull request'), done());
+  const pr = prFacts(entry.repo, prNum);
+  if (!matchJurisdiction(entries, { repo: entry.repo, branch: pr.branch }))
+    return (
+      (result.action = 'none'),
+      (result.reason = `branch ${pr.branch} is outside jurisdiction`),
+      done()
+    );
+  const dir = str(a, 'state-dir');
+  const claims = claimsFor(readState(dir, 'work.yaml'), {
+    pr: prNum,
+    issue: Number(str(a, 'issue')) || closedIssue(pr.body),
+  });
+  const issue = claims?.issue ?? closedIssue(pr.body);
+  const t: Target = {
+    repo: entry.repo,
+    project: entry.context.project,
+    data_repo: entry.context.data_repo,
+    spec_ids: claims?.spec_ids ?? [],
+    issue,
+  };
+  const live = pr.state === 'open' && !pr.merged && !!pr.head_sha;
+  const problems = live ? verifyTracked(pr, claims, issue) : null;
+  if (live) {
+    const body = checkRunBody(pr.head_sha!, problems, {
+      project: t.project,
+      runUrl: str(a, 'run-url'),
+    });
+    result.check = body.conclusion;
+    postCheckRun(a, t.repo, body);
+  }
+  if (event === 'ci_failed' || event === 'merge_conflict') {
+    const kind = event === 'ci_failed' ? 'ci_fixer' : 'conflict_resolver';
+    // the-intern's generic fixer handles it unless specage took the event over (status `skipped`)
+    if (status !== 'skipped') result.action = 'none';
+    else if (!live || !claims) result.action = 'none';
+    else if (
+      fixerDispatched(
+        invocationItems(readState(dir, 'invocations.yaml')),
+        kind,
+        prNum,
+        pr.head_sha!,
+      )
+    )
+      result.action = `${kind} already dispatched for this head`;
+    else {
+      fireTracked(a, t, { kind, pr: prNum, headSha: pr.head_sha! });
+      result.action = kind;
+    }
+    return done();
+  }
+  result.review = maybeRequestReview(a, t, pr, problems, 'policy', status);
+  return done();
+}
+
+/** `specage jurisdiction validate [--file f]` | `specage jurisdiction check <owner/repo> [--branch b] [--file f]` */
+export function cmdJurisdiction(a: Args): number {
+  const file = str(a, 'file') ?? join(repoRoot(), 'jurisdiction.yaml');
+  const sub = a._[1];
+  if (sub !== 'validate' && sub !== 'check')
+    throw new CliError(
+      'usage: specage jurisdiction validate [--file f] | check <owner/repo> [--branch b] [--file f]',
+    );
+  if (!existsSync(file)) throw new CliError(`file not found: ${file}`);
+  let entries;
+  try {
+    entries = parseJurisdiction(readFileSync(file, 'utf8'));
+  } catch (e) {
+    out((e as Error).message);
+    return 1;
+  }
+  if (sub === 'validate') {
+    out(`jurisdiction ok: ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}`);
+    return 0;
+  }
+  const repo = a._[2];
+  if (!repo) throw new CliError('usage: specage jurisdiction check <owner/repo> [--branch b]');
+  const e = matchJurisdiction(entries, { repo, branch: str(a, 'branch') });
+  out(JSON.stringify(e ? { in: true, context: e.context, access: e.access } : { in: false }));
+  return e ? 0 : 1;
 }
 
 export function cmdRender(a: Args): number {

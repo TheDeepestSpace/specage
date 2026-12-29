@@ -3,6 +3,7 @@ import { CliError, parseArgs } from './util.js';
 import {
   cmdCallback,
   cmdInvocation,
+  cmdJurisdiction,
   cmdCursor,
   cmdDiff,
   cmdHash,
@@ -31,7 +32,8 @@ const HELP = `specage <command>
   cursor [--tag <dispatch tag>] [--project <name>]
   outbox fire (--range <a>..<b> | --unfired --cwd <trail checkout>) --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> [--specage-repo <o/r>] [--spec <file|ref>] [--dry-run]
   invocation --id <id> --status <queued|in_progress|success|failure> [--kind <k>] [--nodes a,b] [--run-url <u>] [--state-dir <trail checkout>]
-  callback --status <s> --context <json> [--pr <n>] [--issue <n>] [--state-dir <trail checkout>] [--intern <o/r> --specage-repo <o/r> --data-repo <o/r>] [--dry-run]
+  callback --status <s> --context <json> [--event <e>] [--pr <n>] [--issue <n>] [--state-dir <trail checkout>] [--intern <o/r> --specage-repo <o/r> --data-repo <o/r>] [--jurisdiction <file>] [--dry-run]
+  jurisdiction validate [--file <f>] | jurisdiction check <owner/repo> [--branch <b>] [--file <f>]   (default file: jurisdiction.yaml)
   render --spec <file> --state <dir> --out <dir>
 
 exit codes: 0 ok, 1 lint/validation errors, 2 usage, 3 git/GitHub error`;
@@ -70,6 +72,8 @@ async function main(): Promise<number> {
       return cmdInvocation(a);
     case 'callback':
       return cmdCallback(a);
+    case 'jurisdiction':
+      return cmdJurisdiction(a);
     case 'render':
       return cmdRender(a);
     default:

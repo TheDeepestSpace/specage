@@ -11,6 +11,10 @@ export interface PrFacts {
   branch: string;
   /** full commit messages of the PR */
   commits: string[];
+  draft?: boolean;
+  head_sha?: string;
+  /** committer date of the head commit (ISO) */
+  head_date?: string;
 }
 
 export interface CallbackPayload {

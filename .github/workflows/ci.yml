@@ -19,6 +19,7 @@ jobs:
       - run: npm run build
       - run: npm run typecheck
       - run: npm run lint
+      - run: node packages/cli/dist/bin.js jurisdiction validate
       # core unit + Lezer-free grammar fixtures + golden files, server unit tests, CLI e2e (built binary, exit codes)
       - run: npm test
       - run: npx playwright install --with-deps chromium

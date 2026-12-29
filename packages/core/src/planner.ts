@@ -49,6 +49,7 @@ export function buildPlannerDispatch(o: PlannerOpts): Record<string, unknown> {
     context: {
       project: o.project,
       repo: o.repo,
+      data_repo: o.data_repo,
       kind: 'planner',
       spec_ids: [],
       before: o.before,
