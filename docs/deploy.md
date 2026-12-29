@@ -11,3 +11,17 @@
 6. Visit `/signup`, sign the challenge with the owner key, create the passkey.
 
 Local UI work without GitHub: `npm run build && npm run dev:fake` (real server, in-memory GitHub, dev-only).
+
+## Reviewer invocation cards
+
+Every dispatch is one card in `invocations.yaml` on the trail branch. `callback.yml` checks out any dispatch whose
+context carries `invocation` (kind from `invocation_kind`). The handler of a `review <owner/repo>#<n>` push to
+`specages/<project>/review` fires the review and checks the reviewer in with one command:
+
+```
+specage review fire --pr <n> --repo <o/r> --intern <o/r> --project <p> --data-repo <o/r> \
+  --spec-ids <id@hash,...> --state-dir <trail checkout>
+```
+
+It dispatches with a fresh `invocation` id and writes a `queued` `reviewer` card for the claimed nodes. Commit the
+trail checkout (`specage state commit`); `callback.yml` does the check-out.
