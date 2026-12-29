@@ -15,7 +15,7 @@ export const ConfigSchema = z.object({
     backend: z.string().default('claude'),
     /** complexity tier -> model/effort; the planner rates an issue and copies its tier's values into the outbox entry */
     tiers: z
-      .record(z.object({ model: z.string().optional(), effort: z.string().optional() }))
+      .record(z.string(), z.object({ model: z.string().optional(), effort: z.string().optional() }))
       .default({}),
   }),
   auto_implement: z.boolean().default(true),
@@ -64,7 +64,7 @@ export const TraceSchema = z.object({
   retired_ids: z.array(z.string()).default([]),
   /** IDs whose `<-` clause has been consumed by a dispatch (drives lint W105) */
   consumed_lineage: z.array(z.string()).default([]),
-  nodes: z.record(TraceNodeSchema).default({}),
+  nodes: z.record(z.string(), TraceNodeSchema).default({}),
 });
 export type Trace = z.infer<typeof TraceSchema>;
 
@@ -93,7 +93,9 @@ export const WorkItemSchema = z.object({
       ]),
     )
     .default([]),
-  claims: z.record(z.object({ hash: Hash, status: z.enum(['pending', 'done']) })).default({}),
+  claims: z
+    .record(z.string(), z.object({ hash: Hash, status: z.enum(['pending', 'done']) }))
+    .default({}),
 });
 export const WorkSchema = z.object({ items: z.array(WorkItemSchema).default([]) });
 export type Work = z.infer<typeof WorkSchema>;
