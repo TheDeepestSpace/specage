@@ -1,6 +1,13 @@
 // specage side of the-intern's generic `dispatch_agent` (see the-intern README, "dispatch_agent").
 // The caller (specage-app[bot], the workflow actor) fires dispatcher.yml with one JSON input.
-export type DispatchKind = 'implement' | 'amend' | 'review' | 'ci_fixer' | 'conflict_resolver';
+export const DispatchKinds = [
+  'implement',
+  'amend',
+  'review',
+  'ci_fixer',
+  'conflict_resolver',
+] as const;
+export type DispatchKind = (typeof DispatchKinds)[number];
 
 export interface DispatchContext {
   project: string;

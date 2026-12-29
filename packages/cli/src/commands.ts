@@ -37,6 +37,7 @@ import {
   buildDispatch,
   dispatchCommand,
   invocationKind,
+  DispatchKinds,
   type DispatchContext,
 } from './dispatch.js';
 import { decide, type CallbackPayload, type PrFacts } from './verify.js';
@@ -644,8 +645,16 @@ export function cmdCallback(a: Args): number {
   };
   if (!/^[\w.-]+\/[\w.-]+$/.test(ctx.repo ?? ''))
     throw new CliError('context.repo missing or invalid');
+  // the context echoes through an untrusted dispatch round-trip: never feed its kind into a
+  // prompt path or its project into a branch name without re-validating them here
+  if (ctx.kind !== 'planner' && !DispatchKinds.includes(ctx.kind))
+    throw new CliError(`context.kind must be planner or one of ${DispatchKinds.join(', ')}`);
+  if (!/^[\w.-]+$/.test(ctx.project ?? ''))
+    throw new CliError('context.project missing or invalid');
   if (!Number.isInteger(ctx.attempt) || !Number.isInteger(ctx.max_attempts))
     throw new CliError('context.attempt / max_attempts missing');
+  if (!Array.isArray(ctx.spec_ids) || ctx.spec_ids.some((s) => typeof s !== 'string'))
+    throw new CliError('context.spec_ids missing or invalid');
   const owner = str(a, 'owner');
   if (owner && ctx.repo.split('/')[0] !== owner)
     throw new CliError(`context.repo is outside ${owner}`);

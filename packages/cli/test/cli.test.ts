@@ -556,6 +556,17 @@ describe('dispatch_agent', () => {
     expect(readFileSync(join(d, 'work.yaml'), 'utf8')).toContain('state: failed');
     expect(run(['state', 'validate', d]).code).toBe(0);
   });
+
+  it('callback rejects a context with an unknown kind, bad project or bad spec_ids', () => {
+    const bad = (over: object) =>
+      run(['callback', '--status', 'failure', '--context', JSON.stringify({ ...ctx, ...over })]);
+    expect(bad({ kind: '../evil' }).err).toContain('context.kind');
+    expect(bad({ kind: '../evil' }).code).toBe(2);
+    expect(bad({ project: 'p/../../x' }).err).toContain('context.project');
+    expect(bad({ project: undefined }).code).toBe(2);
+    expect(bad({ spec_ids: 'not-a-list' }).err).toContain('context.spec_ids');
+    expect(bad({}).code).toBe(0);
+  });
 });
 
 describe('planner dispatch', () => {
