@@ -116,3 +116,12 @@ export function dispatchCommand(
     `dispatch=${JSON.stringify(dispatch)}`,
   ];
 }
+
+/** Dispatch input requesting a specage review of PR `pr` (kind `review`, one attempt, no retry). */
+export function reviewDispatch(
+  o: Omit<DispatchOpts, 'kind' | 'attempt' | 'max_attempts' | 'issue' | 'correction'> & {
+    pr: number;
+  },
+): Record<string, unknown> {
+  return buildDispatch({ ...o, kind: 'review', attempt: 1, max_attempts: 1 });
+}

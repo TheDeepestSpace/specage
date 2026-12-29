@@ -1,8 +1,14 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import YAML from 'yaml';
-import { buildDispatch } from '../src/dispatch.js';
+import { buildDispatch, reviewDispatch, dispatchCommand } from '../src/dispatch.js';
 import { buildPlannerDispatch } from '@specage/core';
-import { decide, verifyPr, type PrFacts } from '../src/verify.js';
+import {
+  decide,
+  reviewRequest,
+  verifyPr,
+  type PrFacts,
+  type ReviewHistory,
+} from '../src/verify.js';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -554,6 +560,98 @@ describe('dispatch_agent', () => {
     ]);
     expect(r.code).toBe(0);
     expect(readFileSync(join(d, 'work.yaml'), 'utf8')).toContain('state: failed');
+    expect(run(['state', 'validate', d]).code).toBe(0);
+  });
+});
+
+describe('review request after a worker run', () => {
+  const ctx = {
+    project: 'p',
+    repo: 'o/r',
+    issue: 7,
+    kind: 'implement' as const,
+    spec_ids: ['a.b@aaaaaaaaaaaa'],
+    attempt: 1,
+    max_attempts: 2,
+  };
+  const pr = (o: Partial<PrFacts> = {}): PrFacts => ({
+    number: 9,
+    state: 'open',
+    merged: false,
+    body: 'Closes #7',
+    branch: 'specage/x',
+    commits: ['feat\n\nSpec: a.b@aaaaaaaaaaaa'],
+    draft: false,
+    head_sha: 'h1',
+    ...o,
+  });
+  const none: ReviewHistory = { requested: [], reviewed: [], branchRequested: false };
+  const ask = (
+    o: {
+      status?: 'success' | 'failure';
+      kind?: any;
+      pr?: PrFacts | null;
+      h?: Partial<ReviewHistory>;
+    } = {},
+  ) => {
+    const p = { status: o.status ?? 'success', context: { ...ctx, kind: o.kind ?? 'implement' } };
+    const facts = o.pr === undefined ? pr() : o.pr;
+    return reviewRequest(p, decide(p, facts, 7), facts, { ...none, ...o.h });
+  };
+
+  it('requests review of the head after a successful worker run', () => {
+    for (const kind of ['implement', 'amend', 'ci_fixer', 'conflict_resolver'])
+      expect(ask({ kind })).toBe('h1');
+  });
+  it('skips the same head SHA, but not a moved one', () => {
+    expect(ask({ h: { requested: ['h1'] } })).toBeNull();
+    expect(ask({ h: { reviewed: ['h1'] } })).toBeNull();
+    expect(ask({ h: { branchRequested: true } })).toBeNull();
+    expect(ask({ h: { requested: ['h0'], reviewed: ['h0'] } })).toBe('h1');
+  });
+  it('skips review/planner runs, failures, redispatches and non-open PRs', () => {
+    expect(ask({ kind: 'review' })).toBeNull();
+    expect(ask({ kind: 'planner' })).toBeNull();
+    expect(ask({ status: 'failure' })).toBeNull();
+    expect(ask({ pr: pr({ body: 'no closes' }) })).toBeNull(); // redispatch
+    expect(ask({ pr: pr({ draft: true }) })).toBeNull();
+    expect(ask({ pr: pr({ state: 'closed' }) })).toBeNull();
+    expect(ask({ pr: pr({ merged: true, state: 'closed' }) })).toBeNull();
+    expect(ask({ pr: null })).toBeNull();
+  });
+  it('builds a one-shot reviewer dispatch (dry-run command)', () => {
+    const d = reviewDispatch({
+      invocation: 'inv-1',
+      repo: 'o/r',
+      data_repo: 'o/d',
+      specage_repo: 'o/specage',
+      prompt_ref: 'main',
+      project: 'p',
+      spec_ids: ctx.spec_ids,
+      pr: 9,
+    }) as any;
+    expect(d.prompt).toBe('o/specage:prompts/review.md@main');
+    expect(d.pr).toBe(9);
+    expect(d.context).toMatchObject({
+      kind: 'review',
+      invocation_kind: 'reviewer',
+      max_attempts: 1,
+    });
+    const cmd = dispatchCommand('o/intern', 'dispatcher.yml', d);
+    expect(cmd.slice(0, 5)).toEqual(['workflow', 'run', 'dispatcher.yml', '-R', 'o/intern']);
+  });
+  it('records pr and head on a reviewer invocation', async () => {
+    const { setInvocation } = await import('../src/callback.js');
+    const d = tmp();
+    setInvocation(d, {
+      id: 'inv-1',
+      status: 'queued',
+      kind: 'reviewer',
+      nodes: [],
+      pr: 9,
+      head: 'h1',
+    });
+    expect(readFileSync(join(d, 'invocations.yaml'), 'utf8')).toMatch(/pr: 9\n\s+head: h1/);
     expect(run(['state', 'validate', d]).code).toBe(0);
   });
 });

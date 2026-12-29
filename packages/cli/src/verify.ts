@@ -11,6 +11,40 @@ export interface PrFacts {
   branch: string;
   /** full commit messages of the PR */
   commits: string[];
+  draft?: boolean;
+  /** current head commit SHA */
+  head_sha?: string;
+}
+
+/** What is already known about review of a PR's current head. */
+export interface ReviewHistory {
+  /** head SHAs a reviewer was already dispatched for (trail invocations) */
+  requested: string[];
+  /** head SHAs that already have a submitted review (GitHub `commit_id`) */
+  reviewed: string[];
+  /** a `review <repo>#<n>` commit exists on the review branch after the head was pushed */
+  branchRequested: boolean;
+}
+
+const WORKER_KINDS = ['implement', 'amend', 'ci_fixer', 'conflict_resolver'];
+
+/**
+ * Should the callback request review of the PR's current head? Only after a successful worker run that
+ * `decide()` accepted (`ok`/`in_review`) on an open, non-draft PR, and only once per head SHA.
+ * Returns the SHA to review, or null.
+ */
+export function reviewRequest(
+  p: CallbackPayload,
+  d: Decision,
+  pr: PrFacts | null,
+  h: ReviewHistory,
+): string | null {
+  if (p.status !== 'success' || !WORKER_KINDS.includes(p.context.kind)) return null;
+  if (d.action !== 'ok' || d.state !== 'in_review') return null;
+  if (!pr || pr.state !== 'open' || pr.merged || pr.draft || !pr.head_sha) return null;
+  if (h.branchRequested || h.requested.includes(pr.head_sha) || h.reviewed.includes(pr.head_sha))
+    return null;
+  return pr.head_sha;
 }
 
 export interface CallbackPayload {
